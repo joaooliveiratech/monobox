@@ -2,11 +2,13 @@ package tui
 
 import (
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"unicode"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/joaooliveiratech/monobox/internal/domain"
 	"github.com/joaooliveiratech/monobox/internal/pkg/ui"
@@ -116,7 +118,7 @@ func (m *Model) renderHeader() string {
 			}
 			engineBadge = ui.SubtleStyle.Render(badgeText)
 		} else if engine != "" {
-			engineBadge = lipgloss.NewStyle().Foreground(ui.ColorCyan).Bold(true).Render(engine)
+			engineBadge = ui.CyanBoldStyle.Render(engine)
 		}
 		if engineBadge != "" {
 			leftHeader += sep + engineBadge
@@ -139,9 +141,7 @@ func (m *Model) renderHeader() string {
 	}
 
 	headerLine := renderHeaderBetween(leftHeader, rightHeader, m.width)
-	border := lipgloss.NewStyle().
-		Foreground(lipgloss.Color(ui.ColorBorder)).
-		Render(strings.Repeat("─", m.width))
+	border := ui.BorderStyle.Render(strings.Repeat("─", m.width))
 
 	return headerLine + "\n" + border
 }
@@ -156,9 +156,12 @@ func renderHeaderBetween(left, right string, totalWidth int) string {
 	if spaces < 2 {
 		maxRightW := totalWidth - leftW - 2
 		if maxRightW > 6 {
-			right = truncateRunes(right, maxRightW)
+			right = ansi.Truncate(right, maxRightW, "…")
 			rightW = lipgloss.Width(right)
 			spaces = totalWidth - leftW - rightW
+			if spaces < 1 {
+				spaces = 1
+			}
 		} else {
 			return left
 		}
@@ -209,10 +212,10 @@ func (m *Model) renderHeaderStatsSummary() string {
 	}
 
 	var parts []string
-	filtered := len(m.FilteredContainers())
 	dot := ui.SubtleStyle.Render("●")
 
 	if m.filterQuery != "" || m.filtering {
+		filtered := len(m.FilteredContainers())
 		parts = append(parts, fmt.Sprintf("%s %d/%d containers", dot, filtered, total))
 	} else {
 		parts = append(parts, fmt.Sprintf("%s %d containers", dot, total))
@@ -228,8 +231,8 @@ func (m *Model) renderHeaderStatsSummary() string {
 		parts = append(parts, ui.WarningStyle.Render(fmt.Sprintf("⚡ %d high load", highLoadCount)))
 	}
 	if running > 0 {
-		parts = append(parts, lipgloss.NewStyle().Foreground(ui.ColorHighlight).Bold(true).Render(fmt.Sprintf("%.2f%% CPU", totalCPU)))
-		parts = append(parts, lipgloss.NewStyle().Foreground(ui.ColorCyan).Bold(true).Render(formatBytes(totalMemBytes)))
+		parts = append(parts, ui.HighlightStyle.Render(fmt.Sprintf("%.2f%% CPU", totalCPU)))
+		parts = append(parts, ui.CyanBoldStyle.Render(formatBytes(totalMemBytes)))
 	}
 
 	sep := ui.SubtleStyle.Render(" · ")
@@ -442,12 +445,23 @@ func (m *Model) renderCenteredModal(content string) string {
 }
 
 func (m *Model) renderClearLogsConfirmation() string {
-	return lipgloss.JoinHorizontal(lipgloss.Center,
-		ui.ValueStyle.Render("Clear logs?"),
-		"  ",
-		m.fmtKey("y", "yes"),
-		"  ",
-		m.fmtKey("n", "no"),
+	c := m.selectedContainer()
+	name := "container"
+	if c != nil {
+		name = c.Name
+	}
+	return lipgloss.JoinVertical(lipgloss.Left,
+		ui.WarningStyle.Render("Clear logs? — "+name),
+		"",
+		ui.SubtleStyle.Render("Choose whether to truncate the engine log file or clear only the current view."),
+		"",
+		lipgloss.JoinHorizontal(lipgloss.Center,
+			m.fmtKey("y", "truncate engine logs"),
+			"   ",
+			m.fmtKey("v", "clear view only"),
+			"   ",
+			m.fmtKey("n/esc", "cancel"),
+		),
 	)
 }
 
@@ -608,13 +622,175 @@ func (m *Model) renderSettingsModal() string {
 	)
 }
 
+func (m *Model) refreshInspectViewportContent() {
+	if m.inspectRawMode {
+		m.inspectViewport.SetContent(m.inspectContent)
+		return
+	}
+	c := m.selectedContainer()
+	if c == nil {
+		m.inspectViewport.SetContent(m.inspectContent)
+		return
+	}
+	details := m.inspectDetailsCache[c.ID]
+	if details == nil {
+		if parsed, err := domain.ParseInspectDetails(m.inspectContent); err == nil {
+			details = parsed
+		}
+	}
+	if details == nil {
+		m.inspectViewport.SetContent(m.inspectContent)
+		return
+	}
+	m.inspectViewport.SetContent(m.renderStructuredInspectDetails(c, details))
+}
+
+func (m *Model) renderStructuredInspectDetails(c *containerItem, d *domain.ContainerInspectDetails) string {
+	var rows []string
+	addRow := func(label, val string) {
+		if strings.TrimSpace(val) == "" {
+			return
+		}
+		rows = append(rows, fmt.Sprintf("  %-15s %s", ui.SubtleStyle.Render(label+":"), ui.ValueStyle.Render(val)))
+	}
+
+	rows = append(rows, ui.CyanBoldStyle.Render("OVERVIEW"))
+	addRow("Name", c.Name)
+	addRow("ID", c.ID)
+	img := d.Image
+	if img == "" {
+		img = c.Image
+	}
+	addRow("Image", img)
+	addRow("Status", string(c.Status))
+	addRow("Engine", string(c.Engine))
+	addRow("Platform", d.Platform)
+	addRow("Driver", d.Driver)
+	addRow("Hostname", d.Hostname)
+	addRow("User", d.User)
+	addRow("WorkingDir", d.WorkingDir)
+	addRow("Created", d.Created)
+	addRow("StartedAt", d.StartedAt)
+	if d.FinishedAt != "" && !strings.HasPrefix(d.FinishedAt, "0001-01-01") {
+		addRow("FinishedAt", d.FinishedAt)
+	}
+	if d.RestartPolicy != "" {
+		addRow("RestartPolicy", fmt.Sprintf("%s (restarts: %d)", d.RestartPolicy, d.RestartCount))
+	} else if d.RestartCount > 0 {
+		addRow("RestartCount", strconv.Itoa(d.RestartCount))
+	}
+	if !c.IsRunning() {
+		addRow("ExitCode", strconv.Itoa(d.ExitCode))
+	}
+	if len(d.Entrypoint) > 0 {
+		addRow("Entrypoint", strings.Join(d.Entrypoint, " "))
+	}
+	if len(d.Command) > 0 {
+		addRow("Command", strings.Join(d.Command, " "))
+	}
+	if d.LogDriver != "" || d.LogPath != "" {
+		logInfo := d.LogDriver
+		if d.LogPath != "" {
+			if logInfo != "" {
+				logInfo += " (" + d.LogPath + ")"
+			} else {
+				logInfo = d.LogPath
+			}
+		}
+		addRow("Logs", logInfo)
+	}
+
+	if c.Ports != "" {
+		cleanPorts, _ := formatCleanPorts(c.Ports)
+		rows = append(rows, "", ui.CyanBoldStyle.Render("PORTS"))
+		rows = append(rows, "  "+ui.ValueStyle.Render(cleanPorts))
+	}
+
+	if len(d.Networks) > 0 {
+		rows = append(rows, "", ui.CyanBoldStyle.Render(fmt.Sprintf("NETWORKS (%d)", len(d.Networks))))
+		for _, n := range d.Networks {
+			line := n.Name
+			if n.IPAddress != "" {
+				line += "  IP: " + n.IPAddress
+			}
+			if n.Gateway != "" {
+				line += "  GW: " + n.Gateway
+			}
+			rows = append(rows, "  • "+ui.ValueStyle.Render(line))
+		}
+	}
+
+	if len(d.Mounts) > 0 {
+		rows = append(rows, "", ui.CyanBoldStyle.Render(fmt.Sprintf("MOUNTS (%d)", len(d.Mounts))))
+		for _, mnt := range d.Mounts {
+			mode := mnt.Mode
+			if mode == "" {
+				mode = "rw"
+			}
+			rows = append(rows, fmt.Sprintf("  • [%s] %s ➔ %s (%s)", mnt.Type, mnt.Source, mnt.Destination, mode))
+		}
+	}
+
+	if d.Health != nil {
+		rows = append(rows, "", ui.CyanBoldStyle.Render("HEALTHCHECK"))
+		addRow("Status", string(d.Health.Status))
+		addRow("FailingStreak", strconv.Itoa(d.Health.FailingStreak))
+		if len(d.Health.Log) > 0 {
+			last := d.Health.Log[len(d.Health.Log)-1]
+			addRow("LastProbe", fmt.Sprintf("exit=%d %s", last.ExitCode, strings.TrimSpace(last.Output)))
+		}
+	}
+
+	if len(d.Env) > 0 {
+		rows = append(rows, "", ui.CyanBoldStyle.Render(fmt.Sprintf("ENVIRONMENT (%d vars — press 'E' to inspect)", len(d.Env))))
+		limit := min(len(d.Env), 10)
+		for _, env := range d.Env[:limit] {
+			parts := strings.SplitN(env, "=", 2)
+			if len(parts) == 2 {
+				val := parts[1]
+				if m.envMaskSecrets && isSensitiveKey(parts[0]) {
+					val = maskValue(val) + " 🔒"
+				}
+				rows = append(rows, fmt.Sprintf("  %s = %s", ui.FooterKeyStyle.Render(parts[0]), ui.ValueStyle.Render(val)))
+			} else {
+				rows = append(rows, "  "+ui.ValueStyle.Render(env))
+			}
+		}
+		if len(d.Env) > limit {
+			rows = append(rows, ui.SubtleStyle.Render(fmt.Sprintf("  … and %d more", len(d.Env)-limit)))
+		}
+	}
+
+	if len(d.Labels) > 0 {
+		rows = append(rows, "", ui.CyanBoldStyle.Render(fmt.Sprintf("LABELS (%d)", len(d.Labels))))
+		keys := make([]string, 0, len(d.Labels))
+		for k := range d.Labels {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			rows = append(rows, fmt.Sprintf("  %s = %s", ui.SubtleStyle.Render(k), ui.ValueStyle.Render(d.Labels[k])))
+		}
+	}
+
+	return strings.Join(rows, "\n")
+}
+
 func (m *Model) renderInspectModal() string {
 	c := m.selectedContainer()
 	name := "Container"
 	if c != nil {
 		name = c.Name
 	}
-	header := ui.LabelStyle.Render("Inspect — "+name) + " " + ui.SubtleStyle.Render("(esc/q/i to close)")
+	modeLabel := "Details"
+	toggleHint := "tab: Raw JSON"
+	if m.inspectRawMode {
+		modeLabel = "Raw JSON"
+		toggleHint = "tab: Details"
+	}
+	header := ui.LabelStyle.Render("Inspect — "+name) + " " +
+		ui.CyanBoldStyle.Render("["+modeLabel+"]") + " " +
+		ui.SubtleStyle.Render("("+toggleHint+" • y: copy • esc/q/i: close)")
 	body := renderViewportWithScrollbar(m.inspectViewport, true)
 	return lipgloss.JoinVertical(lipgloss.Left, header, "", body)
 }
@@ -861,9 +1037,9 @@ func allHelpSections() []helpSection {
 				{key: "p", action: "Pause / Unpause"},
 				{key: "d | delete", action: "Remove container"},
 				{key: "e | x", action: "Exec shell (/bin/sh)"},
-				{key: "i", action: "Inspect JSON"},
+				{key: "i", action: "Details / Inspect JSON"},
 				{key: "o", action: "Open host port URL"},
-				{key: "g", action: "Metrics graph"},
+				{key: "M", action: "Metrics graph"},
 				{key: "E | H", action: "Env vars / health logs"},
 				{key: "K", action: "Redis keys manager"},
 				{key: "y | Y", action: "Copy ID / info"},
@@ -885,7 +1061,7 @@ func allHelpSections() []helpSection {
 			entries: []helpEntry{
 				{key: "f", action: "Toggle live follow"},
 				{key: "t", action: "Toggle timestamps"},
-				{key: "c | ctrl+l", action: "Clear container logs"},
+				{key: "c | ctrl+l", action: "Clear logs (engine / view)"},
 				{key: "/", action: "Search / filter"},
 				{key: "n | N", action: "Next / prev match"},
 				{key: "!", action: "Cycle severity filter"},
@@ -1345,7 +1521,7 @@ func (m *Model) renderGraphModal() string {
 	if c != nil {
 		name = c.Name
 	}
-	header := ui.LabelStyle.Render("Historical Metrics Graph — "+name) + " " + ui.SubtleStyle.Render("(esc/q/g to close)")
+	header := ui.LabelStyle.Render("Historical Metrics Graph — "+name) + " " + ui.SubtleStyle.Render("(esc/q/M to close)")
 
 	if c == nil {
 		return lipgloss.JoinVertical(lipgloss.Left, header, "", ui.SubtleStyle.Render("No container selected."))

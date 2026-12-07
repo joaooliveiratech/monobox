@@ -93,3 +93,39 @@ func TestParseDockerJSON_WithHealthStatus(t *testing.T) {
 	}
 }
 
+func TestParseRunningForLowercase(t *testing.T) {
+	if got := parseRunningFor("Up 5 minutes"); got != "5 minutes" {
+		t.Errorf("parseRunningFor(Up 5 minutes) = %q, want %q", got, "5 minutes")
+	}
+	if got := parseRunningFor("up 2 hours"); got != "2 hours" {
+		t.Errorf("parseRunningFor(up 2 hours) = %q, want %q", got, "2 hours")
+	}
+}
+
+func TestValidateArgRejectsFlagInjection(t *testing.T) {
+	invalid := []string{"", "-f", "--all", "abc\ndef", "abc\x00def"}
+	for _, v := range invalid {
+		if err := validateArg("container ID", v); err == nil {
+			t.Errorf("validateArg(%q) = nil, want error", v)
+		}
+	}
+	if err := validateArg("container ID", "abc123def456"); err != nil {
+		t.Errorf("validateArg(valid) = %v, want nil", err)
+	}
+}
+
+func TestParseDockerJSON_LargeLineExceeds64KB(t *testing.T) {
+	bigVal := make([]byte, 80*1024)
+	for i := range bigVal {
+		bigVal[i] = 'a'
+	}
+	jsonInput := `{"ID":"big123","Names":"big-labels","Image":"nginx","State":"running","Status":"Up 1 minute","Labels":"big=` + string(bigVal) + `"}`
+	containers, err := parseDockerJSON([]byte(jsonInput), domain.EngineDocker)
+	if err != nil {
+		t.Fatalf("parseDockerJSON error: %v", err)
+	}
+	if len(containers) != 1 || containers[0].ID != "big123" {
+		t.Fatalf("expected 1 container with ID big123, got %v", containers)
+	}
+}
+

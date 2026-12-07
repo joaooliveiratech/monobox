@@ -52,6 +52,12 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmd = m.handleComposeActionDone(msg)
 	case inspectDoneMsg:
 		cmd = m.handleInspectDone(msg)
+	case logsExportedMsg:
+		if msg.err != nil {
+			m.setStatus(fmt.Sprintf("✗ Failed to export logs: %v", msg.err))
+		} else {
+			m.setStatus(fmt.Sprintf("✓ Saved %d log lines to %s", msg.lines, msg.filename))
+		}
 	case execDoneMsg:
 		cmd = m.handleExecDone(msg)
 	case redisKeysLoadedMsg:
@@ -145,8 +151,13 @@ func (m *Model) handleResize(msg tea.WindowSizeMsg) tea.Cmd {
 }
 
 func (m *Model) handleInspectDone(msg inspectDoneMsg) tea.Cmd {
+	if m.inspectFetching != nil {
+		delete(m.inspectFetching, msg.containerID)
+	}
 	if msg.err != nil {
-		m.setStatus(fmt.Sprintf("✗ Inspect failed: %s", msg.err))
+		if msg.purpose != inspectPurposeBackground {
+			m.setStatus(fmt.Sprintf("✗ Inspect failed: %s", msg.err))
+		}
 		return nil
 	}
 	if details, err := domain.ParseInspectDetails(msg.content); err == nil {
@@ -155,7 +166,11 @@ func (m *Model) handleInspectDone(msg inspectDoneMsg) tea.Cmd {
 		}
 		m.inspectDetailsCache[msg.containerID] = details
 	}
+	if msg.purpose != inspectPurposeModal {
+		return nil
+	}
 	m.showInspect = true
+	m.inspectRawMode = false
 	m.inspectContent = msg.content
 	w := m.width - 8
 	if w < 20 {
@@ -166,8 +181,35 @@ func (m *Model) handleInspectDone(msg inspectDoneMsg) tea.Cmd {
 		h = 5
 	}
 	m.inspectViewport = viewport.New(w, h)
-	m.inspectViewport.SetContent(msg.content)
+	m.refreshInspectViewportContent()
 	return nil
+}
+
+func (m *Model) maybeFetchInspectDetails(containerID string) tea.Cmd {
+	if m.provider == nil || containerID == "" {
+		return nil
+	}
+	if m.inspectDetailsCache != nil && m.inspectDetailsCache[containerID] != nil {
+		return nil
+	}
+	if m.inspectFetching == nil {
+		m.inspectFetching = make(map[string]bool)
+	}
+	if m.inspectFetching[containerID] {
+		return nil
+	}
+	m.inspectFetching[containerID] = true
+	return inspectCmd(m.provider, containerID, inspectPurposeBackground)
+}
+
+func (m *Model) refreshAfterActionCmd() tea.Cmd {
+	return tea.Batch(
+		m.loadContainersCmd(),
+		m.loadStatsCmd(),
+		tea.Tick(800*time.Millisecond, func(time.Time) tea.Msg {
+			return actionRefreshMsg{}
+		}),
+	)
 }
 
 func (m *Model) handleExecDone(msg execDoneMsg) tea.Cmd {
@@ -215,15 +257,23 @@ func (m *Model) handleContainersLoaded(msg containersLoadedMsg) tea.Cmd {
 	}
 
 	m.refreshListViewport()
-	if m.stream == nil {
-		if c := m.selectedContainer(); c != nil {
-			return tea.Batch(m.tickCmd(), m.startLogStream(c.ID))
+	var cmds []tea.Cmd
+	cmds = append(cmds, m.tickCmd())
+	if c := m.selectedContainer(); c != nil {
+		if m.stream == nil {
+			cmds = append(cmds, m.startLogStream(c.ID))
+		}
+		if fetchCmd := m.maybeFetchInspectDetails(c.ID); fetchCmd != nil {
+			cmds = append(cmds, fetchCmd)
 		}
 	}
-	return m.tickCmd()
+	return tea.Batch(cmds...)
 }
 
 func (m *Model) handleActionDone(msg containerActionDoneMsg) tea.Cmd {
+	if m.inspectDetailsCache != nil {
+		delete(m.inspectDetailsCache, msg.id)
+	}
 	for i, c := range m.containers {
 		if c.ID == msg.id {
 			m.containers[i].loading = false
@@ -244,25 +294,18 @@ func (m *Model) handleActionDone(msg containerActionDoneMsg) tea.Cmd {
 	if msg.err != nil {
 		m.setStatus(fmt.Sprintf("✗ %s failed: %s", msg.action, msg.err))
 	} else {
-		shortID := msg.id
-		if len(shortID) > 12 {
-			shortID = shortID[:12]
-		}
-		m.setStatus(fmt.Sprintf("✓ %s %s", msg.action, shortID))
+		m.setStatus(fmt.Sprintf("✓ %s %s", msg.action, shortID(msg.id)))
 	}
-	return tea.Batch(
-		m.loadContainersCmd(),
-		m.loadStatsCmd(),
-		tea.Tick(800*time.Millisecond, func(time.Time) tea.Msg {
-			return actionRefreshMsg{}
-		}),
-	)
+	return m.refreshAfterActionCmd()
 }
 
 func (m *Model) handleBatchActionDone(msg batchActionDoneMsg) tea.Cmd {
 	for i, c := range m.containers {
 		if c.ComposeProject == msg.projectName {
 			m.containers[i].loading = false
+			if m.inspectDetailsCache != nil {
+				delete(m.inspectDetailsCache, c.ID)
+			}
 		}
 	}
 	m.refreshListViewport()
@@ -275,20 +318,17 @@ func (m *Model) handleBatchActionDone(msg batchActionDoneMsg) tea.Cmd {
 		m.setStatus(fmt.Sprintf("✓ batch %s completed for %s (%d containers)", msg.action, msg.projectName, msg.count))
 	}
 
-	return tea.Batch(
-		m.loadContainersCmd(),
-		m.loadStatsCmd(),
-		tea.Tick(800*time.Millisecond, func(time.Time) tea.Msg {
-			return actionRefreshMsg{}
-		}),
-	)
+	return m.refreshAfterActionCmd()
 }
 
 func (m *Model) handleContainerLogsCleared(msg containerLogsClearedMsg) tea.Cmd {
 	if msg.err != nil {
-		m.setStatus(fmt.Sprintf("✗ Failed to clear logs: %s", msg.err))
+		m.setStatus(fmt.Sprintf("✗ Engine clear failed: %s (press c → v to clear view)", msg.err))
 	} else {
 		m.logLines = nil
+		if m.logClearedView != nil {
+			delete(m.logClearedView, msg.containerID)
+		}
 		m.refreshLogViewportContent()
 		m.setStatus(fmt.Sprintf("✓ %s logs cleared", m.engine))
 	}
@@ -349,6 +389,9 @@ func (m *Model) handleComposeActionDone(msg composeActionDoneMsg) tea.Cmd {
 	for i, c := range m.containers {
 		if c.ComposeProject == msg.project {
 			m.containers[i].loading = false
+			if m.inspectDetailsCache != nil {
+				delete(m.inspectDetailsCache, c.ID)
+			}
 		}
 	}
 	m.refreshListViewport()
@@ -357,13 +400,7 @@ func (m *Model) handleComposeActionDone(msg composeActionDoneMsg) tea.Cmd {
 	} else {
 		m.setStatus(fmt.Sprintf("✓ Compose %s %s", msg.action, msg.project))
 	}
-	return tea.Batch(
-		m.loadContainersCmd(),
-		m.loadStatsCmd(),
-		tea.Tick(800*time.Millisecond, func(time.Time) tea.Msg {
-			return actionRefreshMsg{}
-		}),
-	)
+	return m.refreshAfterActionCmd()
 }
 
 func (m *Model) handleRedisKeysLoaded(msg redisKeysLoadedMsg) tea.Cmd {
@@ -405,6 +442,14 @@ func (m *Model) handleRedisFlushDone(msg redisFlushDoneMsg) tea.Cmd {
 	return loadRedisKeysCmd(m.provider, msg.containerID)
 }
 
+func scrollViewport(vp *viewport.Model, delta int) {
+	if delta < 0 {
+		vp.LineUp(1)
+	} else {
+		vp.LineDown(1)
+	}
+}
+
 func (m *Model) handleMouse(msg tea.MouseMsg) tea.Cmd {
 	if m.showSplash {
 		return nil
@@ -427,59 +472,31 @@ func (m *Model) handleMouse(msg tea.MouseMsg) tea.Cmd {
 		}
 
 		if m.showHelp {
-			if delta < 0 {
-				m.helpViewport.LineUp(1)
-			} else {
-				m.helpViewport.LineDown(1)
-			}
+			scrollViewport(&m.helpViewport, delta)
 			return nil
 		}
-
 		if m.showInspect {
-			if delta < 0 {
-				m.inspectViewport.LineUp(1)
-			} else {
-				m.inspectViewport.LineDown(1)
-			}
+			scrollViewport(&m.inspectViewport, delta)
 			return nil
 		}
-
 		if m.showEnvModal {
-			if delta < 0 {
-				m.envViewport.LineUp(1)
-			} else {
-				m.envViewport.LineDown(1)
-			}
+			scrollViewport(&m.envViewport, delta)
 			return nil
 		}
-
 		if m.showHealthModal {
-			if delta < 0 {
-				m.healthViewport.LineUp(1)
-			} else {
-				m.healthViewport.LineDown(1)
-			}
+			scrollViewport(&m.healthViewport, delta)
 			return nil
 		}
-
 		if m.showGraphModal {
-			if delta < 0 {
-				m.graphViewport.LineUp(1)
-			} else {
-				m.graphViewport.LineDown(1)
-			}
+			scrollViewport(&m.graphViewport, delta)
 			return nil
 		}
 
 		if m.showThemeMenu {
-			if delta < 0 {
-				if m.themeCursor > 0 {
-					m.themeCursor--
-				}
-			} else {
-				if m.themeCursor < len(ui.Themes)-1 {
-					m.themeCursor++
-				}
+			if delta < 0 && m.themeCursor > 0 {
+				m.themeCursor--
+			} else if delta > 0 && m.themeCursor < len(ui.Themes)-1 {
+				m.themeCursor++
 			}
 			ui.ApplyTheme(ui.Themes[m.themeCursor].Name)
 			m.refreshListViewport()
@@ -491,14 +508,10 @@ func (m *Model) handleMouse(msg tea.MouseMsg) tea.Cmd {
 			if m.settingsEditing {
 				return nil
 			}
-			if delta < 0 {
-				if m.settingsCursor > 0 {
-					m.settingsCursor--
-				}
-			} else {
-				if m.settingsCursor < 4 {
-					m.settingsCursor++
-				}
+			if delta < 0 && m.settingsCursor > 0 {
+				m.settingsCursor--
+			} else if delta > 0 && m.settingsCursor < 4 {
+				m.settingsCursor++
 			}
 			return nil
 		}
@@ -513,14 +526,10 @@ func (m *Model) handleMouse(msg tea.MouseMsg) tea.Cmd {
 			}
 			filteredKeys := m.filteredRedisKeys()
 			if len(filteredKeys) > 0 {
-				if delta < 0 {
-					if m.redisCursor > 0 {
-						m.redisCursor--
-					}
-				} else {
-					if m.redisCursor < len(filteredKeys)-1 {
-						m.redisCursor++
-					}
+				if delta < 0 && m.redisCursor > 0 {
+					m.redisCursor--
+				} else if delta > 0 && m.redisCursor < len(filteredKeys)-1 {
+					m.redisCursor++
 				}
 			}
 			return nil
@@ -540,13 +549,7 @@ func (m *Model) handleMouse(msg tea.MouseMsg) tea.Cmd {
 			if len(nodes) == 0 {
 				return nil
 			}
-			newCursor := m.cursor + delta
-			if newCursor < 0 {
-				newCursor = 0
-			}
-			if newCursor > len(nodes)-1 {
-				newCursor = len(nodes) - 1
-			}
+			newCursor := max(0, min(len(nodes)-1, m.cursor+delta))
 			if newCursor != m.cursor {
 				m.cursor = newCursor
 				m.refreshListViewport()
@@ -556,22 +559,9 @@ func (m *Model) handleMouse(msg tea.MouseMsg) tea.Cmd {
 		}
 
 		// Mouse positioned over right panel (Logs / Details)
-		if m.activePanel == LogsPanel {
-			m.logFollow = false
-			if delta < 0 {
-				m.logViewport.LineUp(1)
-			} else {
-				m.logViewport.LineDown(1)
-			}
-			return nil
-		}
 		m.activePanel = LogsPanel
 		m.logFollow = false
-		if delta < 0 {
-			m.logViewport.LineUp(1)
-		} else {
-			m.logViewport.LineDown(1)
-		}
+		scrollViewport(&m.logViewport, delta)
 		return nil
 	}
 

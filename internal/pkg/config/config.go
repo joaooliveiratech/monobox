@@ -16,6 +16,42 @@ type Config struct {
 	ShowTimestamps  bool   `json:"show_timestamps" yaml:"show_timestamps"`
 }
 
+const (
+	minMetricsInterval = 1
+	maxMetricsInterval = 3600
+	minLogLineLimit    = 10
+	maxLogLineLimit    = 100000
+	minLogTailLimit    = 10
+	maxLogTailLimit    = 10000
+)
+
+func clampInt(val, minVal, maxVal int) int {
+	if val < minVal {
+		return minVal
+	}
+	if val > maxVal {
+		return maxVal
+	}
+	return val
+}
+
+func sanitizeSingleLine(s string) string {
+	s = strings.ReplaceAll(s, "\r", "")
+	s = strings.ReplaceAll(s, "\n", "")
+	return strings.TrimSpace(s)
+}
+
+func normalize(cfg Config) Config {
+	cfg.Theme = sanitizeSingleLine(cfg.Theme)
+	if cfg.Theme == "" {
+		cfg.Theme = "Tokyo Night"
+	}
+	cfg.MetricsInterval = clampInt(cfg.MetricsInterval, minMetricsInterval, maxMetricsInterval)
+	cfg.LogLineLimit = clampInt(cfg.LogLineLimit, minLogLineLimit, maxLogLineLimit)
+	cfg.LogTailLimit = clampInt(cfg.LogTailLimit, minLogTailLimit, maxLogTailLimit)
+	return cfg
+}
+
 func DefaultConfig() Config {
 	return Config{
 		Theme:           "Tokyo Night",
@@ -88,7 +124,7 @@ func Load() (Config, error) {
 		}
 	}
 
-	return cfg, nil
+	return normalize(cfg), nil
 }
 
 func Save(cfg Config) error {
@@ -96,6 +132,7 @@ func Save(cfg Config) error {
 	if err != nil {
 		return err
 	}
+	cfg = normalize(cfg)
 
 	content := fmt.Sprintf("# Monobox Configuration\n"+
 		"theme: %s\n"+

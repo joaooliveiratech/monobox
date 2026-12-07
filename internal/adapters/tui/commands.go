@@ -5,9 +5,11 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 	"os/exec"
 	"runtime"
 	"strconv"
+	"strings"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -129,13 +131,21 @@ func (m Model) batchActionCmd(projectName, action string, containerIDs []string)
 	}
 }
 
-func inspectCmd(p domain.ContainerProvider, containerID string) tea.Cmd {
+func inspectCmd(p domain.ContainerProvider, containerID string, purpose inspectPurpose) tea.Cmd {
 	return func() tea.Msg {
 		if p == nil {
-			return inspectDoneMsg{containerID: containerID, err: errors.New("no container engine connected")}
+			return inspectDoneMsg{containerID: containerID, purpose: purpose, err: errors.New("no container engine connected")}
 		}
 		content, err := p.Inspect(containerID)
-		return inspectDoneMsg{containerID: containerID, content: content, err: err}
+		return inspectDoneMsg{containerID: containerID, content: content, purpose: purpose, err: err}
+	}
+}
+
+func exportLogsCmd(filename string, lines []string) tea.Cmd {
+	return func() tea.Msg {
+		content := strings.Join(lines, "\n") + "\n"
+		err := os.WriteFile(filename, []byte(content), 0600)
+		return logsExportedMsg{filename: filename, lines: len(lines), err: err}
 	}
 }
 

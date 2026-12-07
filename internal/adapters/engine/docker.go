@@ -49,12 +49,19 @@ type dockerStatsJSON struct {
 	MemPerc   string `json:"MemPerc"`
 }
 
+const maxJSONScanTokenSize = 4 * 1024 * 1024
+
 func engineStats(binary string) (map[string]domain.ContainerStats, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), cmdTimeoutShort)
+	defer cancel()
 	var stderr bytes.Buffer
-	cmd := exec.Command(binary, "stats", "--no-stream", "--format", "{{json .}}")
+	cmd := exec.CommandContext(ctx, binary, "stats", "--no-stream", "--format", "{{json .}}")
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
+		if ctx.Err() == context.DeadlineExceeded {
+			return nil, fmt.Errorf("%s stats: timed out", binary)
+		}
 		if errStr := strings.TrimSpace(stderr.String()); errStr != "" {
 			return nil, fmt.Errorf("%s stats: %s", binary, errStr)
 		}
@@ -62,6 +69,7 @@ func engineStats(binary string) (map[string]domain.ContainerStats, error) {
 	}
 	res := make(map[string]domain.ContainerStats)
 	scanner := bufio.NewScanner(bytes.NewReader(out))
+	scanner.Buffer(make([]byte, 0, 64*1024), maxJSONScanTokenSize)
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" {
@@ -93,7 +101,12 @@ func engineStats(binary string) (map[string]domain.ContainerStats, error) {
 }
 
 func (d *DockerProvider) ClearLogs(id string) error {
-	out, err := exec.Command("docker", "inspect", "--format", "{{.LogPath}}", id).Output()
+	if err := validateArg("container ID", id); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), cmdTimeoutDefault)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "docker", "inspect", "--format", "{{.LogPath}}", id).Output()
 	if err != nil {
 		return fmt.Errorf("inspect log path: %w", err)
 	}
@@ -110,9 +123,15 @@ func (d *DockerProvider) ClearLogs(id string) error {
 }
 
 func clearDockerDesktopLog(logPath string) error {
-	cmd := dockerLogClearHelperCmd(logPath)
+	ctx, cancel := context.WithTimeout(context.Background(), cmdTimeoutDefault)
+	defer cancel()
+	helper := dockerLogClearHelperCmd(logPath)
+	cmd := exec.CommandContext(ctx, helper.Path, helper.Args[1:]...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
+		if ctx.Err() == context.DeadlineExceeded {
+			return fmt.Errorf("clear Docker Desktop log: timed out")
+		}
 		return fmt.Errorf("clear Docker Desktop log: %s", strings.TrimSpace(string(out)))
 	}
 	return nil
@@ -152,27 +171,34 @@ func dockerLogs(ctx context.Context, binary, id string, tail int, follow bool, t
 	}
 	args = append(args, id)
 
+	pr, pw := io.Pipe()
 	cmd := exec.CommandContext(ctx, binary, args...)
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil, fmt.Errorf("%s logs %s stdout: %w", binary, id, err)
-	}
+	cmd.Stdout = pw
+	cmd.Stderr = pw
 	if err := cmd.Start(); err != nil {
+		_ = pw.Close()
+		_ = pr.Close()
 		return nil, fmt.Errorf("%s logs %s: %w", binary, id, err)
 	}
-	return &commandLogReader{ReadCloser: stdout, cmd: cmd}, nil
+	go func() {
+		_ = cmd.Wait()
+		_ = pw.Close()
+	}()
+	return &commandLogReader{ReadCloser: pr, pw: pw}, nil
 }
 
 type commandLogReader struct {
 	io.ReadCloser
-	cmd  *exec.Cmd
+	pw   *io.PipeWriter
 	once sync.Once
 }
 
 func (r *commandLogReader) Close() error {
-	_ = r.ReadCloser.Close()
 	r.once.Do(func() {
-		go func() { _ = r.cmd.Wait() }()
+		_ = r.ReadCloser.Close()
+		if r.pw != nil {
+			_ = r.pw.Close()
+		}
 	})
 	return nil
 }
@@ -198,6 +224,7 @@ func clearLogFile(logPath string) error {
 func parseDockerJSON(raw []byte, eng domain.Engine) ([]domain.Container, error) {
 	var containers []domain.Container
 	scanner := bufio.NewScanner(bytes.NewReader(raw))
+	scanner.Buffer(make([]byte, 0, 64*1024), maxJSONScanTokenSize)
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" {
@@ -300,11 +327,7 @@ func parseRunningFor(status string) string {
 	status = strings.TrimSpace(status)
 	lower := strings.ToLower(status)
 	if strings.HasPrefix(lower, "up ") {
-		after := strings.TrimPrefix(status, "Up ")
-		if after == "" {
-			after = strings.TrimPrefix(status, "up ")
-		}
-		return after
+		return strings.TrimSpace(status[3:])
 	}
 	parts := strings.Fields(status)
 	if len(parts) >= 3 {

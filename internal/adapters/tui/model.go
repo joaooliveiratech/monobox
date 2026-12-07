@@ -128,6 +128,7 @@ type Model struct {
 	batchProjectName   string
 
 	showInspect     bool
+	inspectRawMode  bool
 	inspectContent  string
 	inspectViewport viewport.Model
 	helpViewport    viewport.Model
@@ -181,6 +182,8 @@ type Model struct {
 	pendingStartTarget   string
 
 	inspectDetailsCache map[string]*domain.ContainerInspectDetails
+	inspectFetching     map[string]bool
+	logClearedView      map[string]bool
 
 	width          int
 	height         int
@@ -273,6 +276,8 @@ func NewModel(provider domain.ContainerProvider, engineName string) Model {
 		expandedProjects:    make(map[string]bool),
 		statsHistory:        make(map[string]*StatsHistory),
 		inspectDetailsCache: make(map[string]*domain.ContainerInspectDetails),
+		inspectFetching:     make(map[string]bool),
+		logClearedView:      make(map[string]bool),
 		treeNodesDirty:      true,
 	}
 }
@@ -631,11 +636,7 @@ func (m *Model) refreshLogViewportContent() {
 				continue
 			}
 			matchIndices = append(matchIndices, len(formatted))
-			matchStyle := lipgloss.NewStyle().Background(lipgloss.Color("#e0af68")).Foreground(lipgloss.Color("#1a1b26")).Bold(true)
-			highlighted := re.ReplaceAllStringFunc(line, func(match string) string {
-				return matchStyle.Render(match)
-			})
-			formatted = append(formatted, highlightKeywords(highlighted))
+			formatted = append(formatted, highlightRegexAndKeywords(line, re))
 		}
 	} else {
 		queryLower := strings.ToLower(query)
@@ -673,57 +674,127 @@ func (m *Model) refreshLogViewportContent() {
 	}
 }
 
-func highlightSubstring(s string, sub string, style lipgloss.Style) string {
-	if sub == "" {
-		return s
-	}
-	lowerS := strings.ToLower(s)
-	lowerSub := strings.ToLower(sub)
-	if !strings.Contains(lowerS, lowerSub) {
-		return s
-	}
+var (
+	logKeywordRegex = regexp.MustCompile(`(?i)\b(?:ERROR|FATAL|PANIC|ERR|WARNING|WARN|500)\b`)
+	ansiSeqRegex    = regexp.MustCompile(`\x1b\[[0-9;]*[a-zA-Z]`)
+)
 
+func highlightPlainSegments(line string, replacer func(string) string) string {
+	locs := ansiSeqRegex.FindAllStringIndex(line, -1)
+	if len(locs) == 0 {
+		return replacer(line)
+	}
 	var sb strings.Builder
-	idx := 0
-	subLen := len(sub)
-	for {
-		i := strings.Index(lowerS[idx:], lowerSub)
-		if i == -1 {
-			sb.WriteString(s[idx:])
-			break
+	sb.Grow(len(line) + 32)
+	prev := 0
+	for _, loc := range locs {
+		if loc[0] > prev {
+			sb.WriteString(replacer(line[prev:loc[0]]))
 		}
-		matchStart := idx + i
-		matchEnd := matchStart + subLen
-		sb.WriteString(s[idx:matchStart])
-		sb.WriteString(style.Render(s[matchStart:matchEnd]))
-		idx = matchEnd
+		sb.WriteString(line[loc[0]:loc[1]])
+		prev = loc[1]
+	}
+	if prev < len(line) {
+		sb.WriteString(replacer(line[prev:]))
 	}
 	return sb.String()
 }
 
+func highlightSubstring(s string, sub string, style lipgloss.Style) string {
+	if sub == "" {
+		return s
+	}
+	lowerSub := strings.ToLower(sub)
+	return highlightPlainSegments(s, func(seg string) string {
+		lowerSeg := strings.ToLower(seg)
+		if !strings.Contains(lowerSeg, lowerSub) {
+			return seg
+		}
+		var sb strings.Builder
+		idx := 0
+		subLen := len(lowerSub)
+		for {
+			i := strings.Index(lowerSeg[idx:], lowerSub)
+			if i == -1 {
+				sb.WriteString(seg[idx:])
+				break
+			}
+			matchStart := idx + i
+			matchEnd := matchStart + subLen
+			if matchEnd > len(seg) {
+				sb.WriteString(seg[idx:])
+				break
+			}
+			sb.WriteString(seg[idx:matchStart])
+			sb.WriteString(style.Render(seg[matchStart:matchEnd]))
+			idx = matchEnd
+		}
+		return sb.String()
+	})
+}
+
 func highlightKeywords(line string) string {
-	keywordsErr := []string{"ERROR", "panic", "FATAL", "500", "ERR"}
-	keywordsWarn := []string{"WARN", "WARNING"}
+	return highlightPlainSegments(line, func(seg string) string {
+		return logKeywordRegex.ReplaceAllStringFunc(seg, func(match string) string {
+			upper := strings.ToUpper(match)
+			if upper == "WARN" || upper == "WARNING" {
+				return ui.LogWarnKeywordStyle.Render(match)
+			}
+			return ui.LogErrKeywordStyle.Render(match)
+		})
+	})
+}
 
-	errStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#f7768e")).Bold(true)
-	warnStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#e0af68")).Bold(true)
-
-	for _, kw := range keywordsErr {
-		line = highlightSubstring(line, kw, errStyle)
-	}
-	for _, kw := range keywordsWarn {
-		line = highlightSubstring(line, kw, warnStyle)
-	}
-	return line
+func highlightRegexAndKeywords(line string, re *regexp.Regexp) string {
+	highlighted := highlightPlainSegments(line, func(seg string) string {
+		return re.ReplaceAllStringFunc(seg, func(match string) string {
+			return ui.LogMatchStyle.Render(match)
+		})
+	})
+	return highlightKeywords(highlighted)
 }
 
 func highlightLogLine(line string, query string) string {
 	line = highlightKeywords(line)
 	if query != "" {
-		matchStyle := lipgloss.NewStyle().Background(lipgloss.Color("#e0af68")).Foreground(lipgloss.Color("#1a1b26")).Bold(true)
-		line = highlightSubstring(line, query, matchStyle)
+		line = highlightSubstring(line, query, ui.LogMatchStyle)
 	}
 	return line
+}
+
+func shortID(id string) string {
+	if len(id) > 12 {
+		return id[:12]
+	}
+	return id
+}
+
+func lookupByContainer[T any](m map[string]T, id, name string) (T, bool) {
+	var zero T
+	if m == nil {
+		return zero, false
+	}
+	if id != "" {
+		if v, ok := m[id]; ok {
+			return v, true
+		}
+		if len(id) > 12 {
+			if v, ok := m[id[:12]]; ok {
+				return v, true
+			}
+		}
+	}
+	if name != "" {
+		if v, ok := m[name]; ok {
+			return v, true
+		}
+		if trimmed := strings.TrimPrefix(name, "/"); trimmed != name {
+			if v, ok := m[trimmed]; ok {
+				return v, true
+			}
+		}
+	}
+	return zero, false
 }
 
 var _ tea.Model = &Model{}
@@ -798,22 +869,7 @@ func sortContainerItems(items []containerItem) {
 
 func (m *Model) ApplyStats(statsMap map[string]domain.ContainerStats) {
 	for i, c := range m.containers {
-		var st domain.ContainerStats
-		var ok bool
-		if st, ok = statsMap[c.ID]; !ok {
-			if len(c.ID) > 12 {
-				st, ok = statsMap[c.ID[:12]]
-			}
-		}
-		if !ok {
-			st, ok = statsMap[c.Name]
-		}
-		if !ok {
-			trimmed := strings.TrimPrefix(c.Name, "/")
-			if trimmed != c.Name {
-				st, ok = statsMap[trimmed]
-			}
-		}
+		st, ok := lookupByContainer(statsMap, c.ID, c.Name)
 		if !ok {
 			continue
 		}
@@ -840,16 +896,6 @@ func (m *Model) ApplyStats(statsMap map[string]domain.ContainerStats) {
 		if !ok {
 			h = &StatsHistory{}
 			m.statsHistory[key] = h
-		}
-		if len(c.ID) > 12 {
-			m.statsHistory[c.ID[:12]] = h
-		}
-		if c.Name != "" {
-			m.statsHistory[c.Name] = h
-			trimmed := strings.TrimPrefix(c.Name, "/")
-			if trimmed != c.Name {
-				m.statsHistory[trimmed] = h
-			}
 		}
 		if cpuVal, ok := ui.ParsePercent(c.CPU); ok {
 			h.CPU = append(h.CPU, cpuVal)
@@ -880,52 +926,77 @@ func (m *Model) ApplyContainersLoaded(list []domain.Container) {
 		}
 	}
 
-	// Preserve existing CPU and Mem so running containers don't flicker/reset to empty
-	prevMetrics := make(map[string]struct{ cpu, mem string }, len(m.containers))
+	type prevState struct {
+		cpu, mem string
+		loading  bool
+		starting bool
+	}
+	prevByKey := make(map[string]prevState, len(m.containers)*2)
 	for _, item := range m.containers {
-		if item.CPU != "" || item.Mem != "" {
-			if item.ID != "" {
-				prevMetrics[item.ID] = struct{ cpu, mem string }{item.CPU, item.Mem}
-				if len(item.ID) > 12 {
-					prevMetrics[item.ID[:12]] = struct{ cpu, mem string }{item.CPU, item.Mem}
-				}
+		st := prevState{
+			cpu:      item.CPU,
+			mem:      item.Mem,
+			loading:  item.loading,
+			starting: item.starting,
+		}
+		if item.ID != "" {
+			prevByKey[item.ID] = st
+			if len(item.ID) > 12 {
+				prevByKey[item.ID[:12]] = st
 			}
-			if item.Name != "" {
-				prevMetrics[item.Name] = struct{ cpu, mem string }{item.CPU, item.Mem}
-				trimmed := strings.TrimPrefix(item.Name, "/")
-				if trimmed != item.Name {
-					prevMetrics[trimmed] = struct{ cpu, mem string }{item.CPU, item.Mem}
-				}
+		}
+		if item.Name != "" {
+			prevByKey[item.Name] = st
+			if trimmed := strings.TrimPrefix(item.Name, "/"); trimmed != item.Name {
+				prevByKey[trimmed] = st
 			}
 		}
 	}
 
+	activeIDs := make(map[string]bool, len(list)*2)
 	items := make([]containerItem, len(list))
 	for i, c := range list {
-		if c.IsRunning() {
-			if st, ok := prevMetrics[c.ID]; ok {
-				c.CPU = st.cpu
-				c.Mem = st.mem
-			} else if len(c.ID) > 12 {
-				if st, ok := prevMetrics[c.ID[:12]]; ok {
-					c.CPU = st.cpu
-					c.Mem = st.mem
-				}
-			}
-			if c.CPU == "" && c.Mem == "" {
-				if st, ok := prevMetrics[c.Name]; ok {
-					c.CPU = st.cpu
-					c.Mem = st.mem
-				} else if trimmed := strings.TrimPrefix(c.Name, "/"); trimmed != c.Name {
-					if st, ok := prevMetrics[trimmed]; ok {
-						c.CPU = st.cpu
-						c.Mem = st.mem
-					}
-				}
+		if c.ID != "" {
+			activeIDs[c.ID] = true
+			if len(c.ID) > 12 {
+				activeIDs[c.ID[:12]] = true
 			}
 		}
-		items[i] = containerItem{Container: c}
+		if c.Name != "" {
+			activeIDs[c.Name] = true
+		}
+
+		ci := containerItem{Container: c}
+		if st, ok := lookupByContainer(prevByKey, c.ID, c.Name); ok {
+			if c.IsRunning() {
+				ci.CPU = st.cpu
+				ci.Mem = st.mem
+			}
+			ci.loading = st.loading
+			if !c.IsRunning() {
+				ci.starting = st.starting
+			}
+		}
+		items[i] = ci
 	}
+
+	// Prune stale cache entries for removed containers
+	for k := range m.statsHistory {
+		if !activeIDs[k] {
+			delete(m.statsHistory, k)
+		}
+	}
+	for k := range m.inspectDetailsCache {
+		if !activeIDs[k] {
+			delete(m.inspectDetailsCache, k)
+		}
+	}
+	for k := range m.logClearedView {
+		if !activeIDs[k] {
+			delete(m.logClearedView, k)
+		}
+	}
+
 	sortContainerItems(items)
 	m.containers = items
 	m.invalidateTreeNodes()
@@ -953,22 +1024,8 @@ func (m *Model) ApplyContainersLoaded(list []domain.Container) {
 }
 
 func (m *Model) GetStatsHistory(key string) (cpu []float64, mem []float64) {
-	if m.statsHistory == nil {
-		return nil, nil
-	}
-	if h, ok := m.statsHistory[key]; ok {
+	if h, ok := lookupByContainer(m.statsHistory, key, key); ok && h != nil {
 		return h.CPU, h.Mem
-	}
-	if len(key) > 12 {
-		if h, ok := m.statsHistory[key[:12]]; ok {
-			return h.CPU, h.Mem
-		}
-	}
-	trimmed := strings.TrimPrefix(key, "/")
-	if trimmed != key {
-		if h, ok := m.statsHistory[trimmed]; ok {
-			return h.CPU, h.Mem
-		}
 	}
 	return nil, nil
 }
@@ -995,10 +1052,15 @@ func extractHostPort(portsStr string) string {
 	return ""
 }
 
+var sensitiveKeyPatterns = []string{
+	"KEY", "SECRET", "PASSWORD", "PASSWD", "TOKEN", "CREDENTIAL",
+	"PASS", "PRIVATE", "AUTH", "JWT", "BEARER", "DSN",
+	"DATABASE_URL", "REDIS_URL", "CONN_STR", "CONNECTION_STRING",
+}
+
 func isSensitiveKey(key string) bool {
 	upper := strings.ToUpper(key)
-	sensitivePatterns := []string{"_KEY", "_SECRET", "_PASSWORD", "_TOKEN", "_API_KEY", "CREDENTIAL", "_PASS", "_PRIVATE"}
-	for _, pattern := range sensitivePatterns {
+	for _, pattern := range sensitiveKeyPatterns {
 		if strings.Contains(upper, pattern) {
 			return true
 		}
@@ -1007,8 +1069,9 @@ func isSensitiveKey(key string) bool {
 }
 
 func maskValue(value string) string {
-	if len(value) <= 4 {
+	runes := []rune(value)
+	if len(runes) <= 4 {
 		return "••••••••"
 	}
-	return value[:2] + "••••••" + value[len(value)-2:]
+	return string(runes[:2]) + "••••••" + string(runes[len(runes)-2:])
 }

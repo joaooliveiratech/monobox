@@ -2,13 +2,35 @@ package domain
 
 import (
 	"encoding/json"
+	"sort"
 	"strings"
 )
 
 type rawDockerInspect struct {
-	Config *struct {
-		Env []string `json:"Env"`
+	Created      string `json:"Created"`
+	Platform     string `json:"Platform"`
+	Driver       string `json:"Driver"`
+	RestartCount int    `json:"RestartCount"`
+	LogPath      string `json:"LogPath"`
+	Config       *struct {
+		Image      string            `json:"Image"`
+		Hostname   string            `json:"Hostname"`
+		User       string            `json:"User"`
+		WorkingDir string            `json:"WorkingDir"`
+		Entrypoint []string          `json:"Entrypoint"`
+		Cmd        []string          `json:"Cmd"`
+		Env        []string          `json:"Env"`
+		Labels     map[string]string `json:"Labels"`
 	} `json:"Config"`
+	HostConfig *struct {
+		RestartPolicy *struct {
+			Name string `json:"Name"`
+		} `json:"RestartPolicy"`
+		LogConfig *struct {
+			Type string `json:"Type"`
+			Path string `json:"Path"`
+		} `json:"LogConfig"`
+	} `json:"HostConfig"`
 	Mounts []struct {
 		Type        string `json:"Type"`
 		Source      string `json:"Source"`
@@ -22,7 +44,10 @@ type rawDockerInspect struct {
 		} `json:"Networks"`
 	} `json:"NetworkSettings"`
 	State *struct {
-		Health *struct {
+		ExitCode   int    `json:"ExitCode"`
+		StartedAt  string `json:"StartedAt"`
+		FinishedAt string `json:"FinishedAt"`
+		Health     *struct {
 			Status        string `json:"Status"`
 			FailingStreak int    `json:"FailingStreak"`
 			Log           []struct {
@@ -51,10 +76,35 @@ func ParseInspectDetails(rawJSON string) (*ContainerInspectDetails, error) {
 	}
 
 	item := list[0]
-	details := &ContainerInspectDetails{}
+	details := &ContainerInspectDetails{
+		Created:      item.Created,
+		Platform:     item.Platform,
+		Driver:       item.Driver,
+		RestartCount: item.RestartCount,
+		LogPath:      item.LogPath,
+	}
 
 	if item.Config != nil {
+		details.Image = item.Config.Image
+		details.Hostname = item.Config.Hostname
+		details.User = item.Config.User
+		details.WorkingDir = item.Config.WorkingDir
+		details.Entrypoint = item.Config.Entrypoint
+		details.Command = item.Config.Cmd
 		details.Env = item.Config.Env
+		details.Labels = item.Config.Labels
+	}
+
+	if item.HostConfig != nil {
+		if item.HostConfig.RestartPolicy != nil {
+			details.RestartPolicy = item.HostConfig.RestartPolicy.Name
+		}
+		if item.HostConfig.LogConfig != nil {
+			details.LogDriver = item.HostConfig.LogConfig.Type
+			if details.LogPath == "" && item.HostConfig.LogConfig.Path != "" {
+				details.LogPath = item.HostConfig.LogConfig.Path
+			}
+		}
 	}
 
 	for _, m := range item.Mounts {
@@ -74,23 +124,31 @@ func ParseInspectDetails(rawJSON string) (*ContainerInspectDetails, error) {
 				Gateway:   net.Gateway,
 			})
 		}
+		sort.Slice(details.Networks, func(i, j int) bool {
+			return details.Networks[i].Name < details.Networks[j].Name
+		})
 	}
 
-	if item.State != nil && item.State.Health != nil {
-		h := item.State.Health
-		health := &HealthDetail{
-			Status:        HealthStatus(h.Status),
-			FailingStreak: h.FailingStreak,
+	if item.State != nil {
+		details.ExitCode = item.State.ExitCode
+		details.StartedAt = item.State.StartedAt
+		details.FinishedAt = item.State.FinishedAt
+		if item.State.Health != nil {
+			h := item.State.Health
+			health := &HealthDetail{
+				Status:        HealthStatus(h.Status),
+				FailingStreak: h.FailingStreak,
+			}
+			for _, entry := range h.Log {
+				health.Log = append(health.Log, HealthLogEntry{
+					Start:    entry.Start,
+					End:      entry.End,
+					ExitCode: entry.ExitCode,
+					Output:   entry.Output,
+				})
+			}
+			details.Health = health
 		}
-		for _, entry := range h.Log {
-			health.Log = append(health.Log, HealthLogEntry{
-				Start:    entry.Start,
-				End:      entry.End,
-				ExitCode: entry.ExitCode,
-				Output:   entry.Output,
-			})
-		}
-		details.Health = health
 	}
 
 	return details, nil

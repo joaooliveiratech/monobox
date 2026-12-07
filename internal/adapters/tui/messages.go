@@ -61,10 +61,26 @@ type execDoneMsg struct {
 	err error
 }
 
+type inspectPurpose int
+
+const (
+	inspectPurposeModal inspectPurpose = iota
+	inspectPurposeBackground
+	inspectPurposeEnv
+	inspectPurposeHealth
+)
+
 type inspectDoneMsg struct {
 	containerID string
 	content     string
+	purpose     inspectPurpose
 	err         error
+}
+
+type logsExportedMsg struct {
+	filename string
+	lines    int
+	err      error
 }
 
 type clearStatusMsg struct{ id int }

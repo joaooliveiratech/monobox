@@ -4,8 +4,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-
-	"github.com/charmbracelet/lipgloss"
 )
 
 var sparklineBlocks = []rune{' ', '▂', '▃', '▄', '▅', '▆', '▇', '█'}
@@ -37,13 +35,14 @@ func RenderStyledSparkline(values []float64, width int) string {
 	}
 
 	var sb strings.Builder
-	trackStyle := lipgloss.NewStyle().Foreground(lipgloss.Color(ColorBorder))
+	sb.Grow(width * 8)
 
-	for i, v := range padded {
-		if i < offset {
-			sb.WriteString(trackStyle.Render("░"))
-			continue
-		}
+	if offset > 0 {
+		sb.WriteString(SparkTrackStyle.Render(strings.Repeat("░", offset)))
+	}
+
+	for i := offset; i < width; i++ {
+		v := padded[i]
 
 		ratio := v / maxVal
 		if maxVal <= 100.0 && v <= 100.0 {
@@ -64,23 +63,20 @@ func RenderStyledSparkline(values []float64, width int) string {
 			idx = len(sparklineBlocks) - 1
 		}
 
-		blockRune := sparklineBlocks[idx]
+		blockStr := string(sparklineBlocks[idx])
 
-		var col lipgloss.Color
 		switch {
 		case v >= 90.0:
-			col = ColorError
+			sb.WriteString(SparkErrStyle.Render(blockStr))
 		case v >= 75.0:
-			col = ColorWarning
+			sb.WriteString(SparkWarnStyle.Render(blockStr))
 		case v >= 40.0:
-			col = ColorCyan
+			sb.WriteString(SparkCyanStyle.Render(blockStr))
 		case v <= 0:
-			col = ColorBorder
+			sb.WriteString(SparkTrackStyle.Render(blockStr))
 		default:
-			col = ColorSuccess
+			sb.WriteString(SparkSuccessStyle.Render(blockStr))
 		}
-
-		sb.WriteString(lipgloss.NewStyle().Foreground(col).Render(string(blockRune)))
 	}
 
 	return sb.String()
@@ -107,20 +103,20 @@ func RenderMiniBar(percent float64, width int) string {
 		empty = 0
 	}
 
-	var col lipgloss.Color
+	var bar string
+	filledStr := strings.Repeat("■", filled)
 	switch {
 	case percent >= 90.0:
-		col = ColorError
+		bar = SparkErrStyle.Render(filledStr)
 	case percent >= 80.0:
-		col = ColorWarning
+		bar = SparkWarnStyle.Render(filledStr)
 	case percent >= 50.0:
-		col = ColorCyan
+		bar = SparkCyanStyle.Render(filledStr)
 	default:
-		col = ColorSuccess
+		bar = SparkSuccessStyle.Render(filledStr)
 	}
 
-	bar := lipgloss.NewStyle().Foreground(col).Render(strings.Repeat("■", filled))
-	track := lipgloss.NewStyle().Foreground(ColorBorder).Render(strings.Repeat("▱", empty))
+	track := SparkTrackStyle.Render(strings.Repeat("▱", empty))
 	return bar + track
 }
 

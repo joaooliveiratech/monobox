@@ -232,6 +232,64 @@ func TestToggleTimestamps(t *testing.T) {
 	}
 }
 
+func TestClearLogsViewOnlyAndFromListPanel(t *testing.T) {
+	p := &logProvider{}
+	m := NewModel(p, "docker")
+	m.showSplash = false
+	m.activePanel = ListPanel
+	m.ApplyContainersLoaded([]domain.Container{{
+		ID: "container-1", Name: "api", Status: domain.StatusRunning,
+	}})
+	m.logLines = []string{"old line 1", "old line 2"}
+
+	// 'c' works from ListPanel too
+	m.handleKeys(keyMsg("c"))
+	if !m.confirmClearLogs {
+		t.Fatal("expected confirmClearLogs to open from ListPanel")
+	}
+
+	// 'v' clears view only without calling engine ClearLogs and restarts stream with tail=0
+	cmd := m.handleKeys(keyMsg("v"))
+	if p.clearCalls != 0 {
+		t.Fatalf("engine ClearLogs should not be called for view-only clear, got %d", p.clearCalls)
+	}
+	if len(m.logLines) != 0 {
+		t.Fatalf("expected logLines to be cleared, got %d lines", len(m.logLines))
+	}
+	if cmd == nil {
+		t.Fatal("expected restart log stream cmd")
+	}
+	msg := cmd()
+	if opened, ok := msg.(logStreamOpenedMsg); ok {
+		opened.reader.Close()
+	}
+	if p.logsTail != 0 {
+		t.Fatalf("expected tail = 0 after view-only clear, got %d", p.logsTail)
+	}
+}
+
+func TestToggleRegexRecompilesAndRefreshes(t *testing.T) {
+	p := &logProvider{}
+	m := NewModel(p, "docker")
+	m.showSplash = false
+	m.activePanel = LogsPanel
+	m.logViewport.Width = 80
+	m.logViewport.Height = 10
+	m.logLines = []string{"user 123 logged in", "health ok"}
+	m.logSearchQuery = `user \d+`
+
+	m.handleLogsKeys(tea.KeyMsg{Type: tea.KeyCtrlR})
+	if !m.logRegexSearch {
+		t.Fatal("expected logRegexSearch to be true")
+	}
+	if m.logCompiledRegex == nil {
+		t.Fatal("expected regex to be compiled immediately on toggle")
+	}
+	if m.logMatchCount != 1 {
+		t.Fatalf("expected 1 regex match, got %d", m.logMatchCount)
+	}
+}
+
 func keyMsg(key string) tea.KeyMsg {
 	if key == "enter" {
 		return tea.KeyMsg{Type: tea.KeyEnter}

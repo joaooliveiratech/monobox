@@ -66,10 +66,27 @@ type HealthDetail struct {
 }
 
 type ContainerInspectDetails struct {
-	Env      []string        `json:"Env"`
-	Mounts   []MountDetail   `json:"Mounts"`
-	Networks []NetworkDetail `json:"Networks"`
-	Health   *HealthDetail   `json:"Health"`
+	Image         string            `json:"Image"`
+	Created       string            `json:"Created"`
+	Platform      string            `json:"Platform"`
+	Driver        string            `json:"Driver"`
+	RestartCount  int               `json:"RestartCount"`
+	ExitCode      int               `json:"ExitCode"`
+	StartedAt     string            `json:"StartedAt"`
+	FinishedAt    string            `json:"FinishedAt"`
+	RestartPolicy string            `json:"RestartPolicy"`
+	Command       []string          `json:"Command"`
+	Entrypoint    []string          `json:"Entrypoint"`
+	WorkingDir    string            `json:"WorkingDir"`
+	User          string            `json:"User"`
+	Hostname      string            `json:"Hostname"`
+	LogDriver     string            `json:"LogDriver"`
+	LogPath       string            `json:"LogPath"`
+	Labels        map[string]string `json:"Labels"`
+	Env           []string          `json:"Env"`
+	Mounts        []MountDetail     `json:"Mounts"`
+	Networks      []NetworkDetail   `json:"Networks"`
+	Health        *HealthDetail     `json:"Health"`
 }
 
 type Container struct {

@@ -1,12 +1,16 @@
 package engine
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os/exec"
+	"time"
 
 	"github.com/joaooliveiratech/monobox/internal/domain"
 )
+
+const probeTimeout = 5 * time.Second
 
 func DetectEngine() (domain.ContainerProvider, string, error) {
 	if p, err := probeDocker(); err == nil {
@@ -25,7 +29,9 @@ func probeDocker() (domain.ContainerProvider, error) {
 	if err != nil {
 		return nil, fmt.Errorf("docker not in PATH: %w", err)
 	}
-	if out, err := exec.Command(path, "info", "--format", "{{.ServerVersion}}").CombinedOutput(); err != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), probeTimeout)
+	defer cancel()
+	if out, err := exec.CommandContext(ctx, path, "info", "--format", "{{.ServerVersion}}").CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("docker daemon not reachable: %s", out)
 	}
 	return NewDockerProvider(), nil
@@ -36,7 +42,9 @@ func probePodman() (domain.ContainerProvider, error) {
 	if err != nil {
 		return nil, fmt.Errorf("podman not in PATH: %w", err)
 	}
-	if out, err := exec.Command(path, "info", "--format", "{{.Version.Version}}").CombinedOutput(); err != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), probeTimeout)
+	defer cancel()
+	if out, err := exec.CommandContext(ctx, path, "info", "--format", "{{.Version.Version}}").CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("podman not reachable: %s", out)
 	}
 	return NewPodmanProvider(), nil

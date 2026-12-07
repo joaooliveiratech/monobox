@@ -9,6 +9,7 @@ import (
 	"unicode"
 
 	"github.com/charmbracelet/bubbles/textinput"
+	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/joaooliveiratech/monobox/internal/domain"
@@ -99,7 +100,7 @@ func (m *Model) handleKeys(msg tea.KeyMsg) tea.Cmd {
 		m.showEnvModal = true
 		m.envViewport.GotoTop()
 		if m.inspectDetailsCache == nil || m.inspectDetailsCache[c.ID] == nil {
-			return inspectCmd(m.provider, c.ID)
+			return inspectCmd(m.provider, c.ID, inspectPurposeEnv)
 		}
 		return nil
 	}
@@ -112,31 +113,37 @@ func (m *Model) handleKeys(msg tea.KeyMsg) tea.Cmd {
 		m.showHealthModal = true
 		m.healthViewport.GotoTop()
 		if m.inspectDetailsCache == nil || m.inspectDetailsCache[c.ID] == nil {
-			return inspectCmd(m.provider, c.ID)
+			return inspectCmd(m.provider, c.ID, inspectPurposeHealth)
 		}
 		return nil
 	}
 
 	if matchesKey(msg, keys.ThemeMenu...) {
-		m.showThemeMenu = true
-		m.initialTheme = m.cfg.Theme
-		m.themeCursor = 0
-		for i, t := range ui.Themes {
-			if strings.EqualFold(t.Name, m.cfg.Theme) {
-				m.themeCursor = i
-				break
-			}
-		}
+		m.openThemeMenu()
 		return nil
 	}
 
 	if matchesKey(msg, keys.Panel1...) {
+		if m.activePanel == ListPanel && (msg.String() == "left" || msg.String() == "h") {
+			if node := m.selectedNode(); node != nil && node.Type == NodeProjectHeader && node.Expanded {
+				m.toggleProjectExpanded(node.ProjectName)
+				m.refreshListViewport()
+				return nil
+			}
+		}
 		m.activePanel = ListPanel
 		m.refreshListViewport()
 		return nil
 	}
 
 	if matchesKey(msg, keys.Panel2...) {
+		if m.activePanel == ListPanel && (msg.String() == "right" || msg.String() == "l") {
+			if node := m.selectedNode(); node != nil && node.Type == NodeProjectHeader && !node.Expanded {
+				m.toggleProjectExpanded(node.ProjectName)
+				m.refreshListViewport()
+				return nil
+			}
+		}
 		m.activePanel = LogsPanel
 		m.logFollow = true
 		m.logViewport.GotoBottom()
@@ -158,6 +165,7 @@ func (m *Model) handleKeys(msg tea.KeyMsg) tea.Cmd {
 			}
 		} else {
 			m.activePanel = ListPanel
+			m.refreshListViewport()
 		}
 		return nil
 	}
@@ -177,7 +185,7 @@ func (m *Model) handleKeys(msg tea.KeyMsg) tea.Cmd {
 		return m.handleResize(tea.WindowSizeMsg{Width: m.width, Height: m.height})
 	}
 
-	if m.activePanel == LogsPanel && matchesKey(msg, keys.ClearLogs...) {
+	if matchesKey(msg, keys.ClearLogs...) {
 		c := m.selectedContainer()
 		if c == nil {
 			return nil
@@ -192,20 +200,60 @@ func (m *Model) handleKeys(msg tea.KeyMsg) tea.Cmd {
 	return m.handleListKeys(msg)
 }
 
+func (m *Model) openThemeMenu() {
+	m.showThemeMenu = true
+	m.initialTheme = m.cfg.Theme
+	m.themeCursor = 0
+	for i, t := range ui.Themes {
+		if strings.EqualFold(t.Name, m.cfg.Theme) {
+			m.themeCursor = i
+			break
+		}
+	}
+}
+
+func handleViewportScrollKey(vp *viewport.Model, key string) bool {
+	switch key {
+	case "up", "k":
+		vp.LineUp(1)
+	case "down", "j":
+		vp.LineDown(1)
+	case "pgup", "ctrl+u":
+		vp.PageUp()
+	case "pgdown", "ctrl+d":
+		vp.PageDown()
+	case "home", "g":
+		vp.GotoTop()
+	case "end", "G":
+		vp.GotoBottom()
+	default:
+		return false
+	}
+	return true
+}
+
 func (m *Model) handleInspectKeys(msg tea.KeyMsg) tea.Cmd {
 	switch msg.String() {
 	case "esc", "q", "i":
 		m.showInspect = false
 		m.inspectContent = ""
 		return nil
-	case "up", "k":
-		m.inspectViewport.LineUp(1)
-	case "down", "j":
-		m.inspectViewport.LineDown(1)
-	case "pgup", "ctrl+u":
-		m.inspectViewport.PageUp()
-	case "pgdown", "ctrl+d":
-		m.inspectViewport.PageDown()
+	case "tab":
+		m.inspectRawMode = !m.inspectRawMode
+		m.refreshInspectViewportContent()
+		m.inspectViewport.GotoTop()
+		return nil
+	case "y":
+		if m.inspectContent != "" {
+			if err := clipboard.Write(m.inspectContent); err != nil {
+				m.setStatus("✗ Clipboard not available")
+			} else {
+				m.setStatus("📋 Inspect JSON copied")
+			}
+		}
+		return nil
+	default:
+		handleViewportScrollKey(&m.inspectViewport, msg.String())
 	}
 	return nil
 }
@@ -311,10 +359,14 @@ func (m *Model) selectAndStreamContainerLogs() tea.Cmd {
 	m.logLines = nil
 	m.refreshLogViewportContent()
 	c := m.selectedContainer()
-	if c != nil {
-		return m.startLogStream(c.ID)
+	if c == nil {
+		return nil
 	}
-	return nil
+	streamCmd := m.startLogStream(c.ID)
+	if fetchCmd := m.maybeFetchInspectDetails(c.ID); fetchCmd != nil {
+		return tea.Batch(streamCmd, fetchCmd)
+	}
+	return streamCmd
 }
 
 func (m *Model) handleListKeys(msg tea.KeyMsg) tea.Cmd {
@@ -388,7 +440,7 @@ func (m *Model) handleListKeys(msg tea.KeyMsg) tea.Cmd {
 			return nil
 		}
 		m.setStatus("⟳ inspecting " + c.Name + "…")
-		return inspectCmd(m.provider, c.ID)
+		return inspectCmd(m.provider, c.ID, inspectPurposeModal)
 
 	case matchesKey(msg, keys.Remove...):
 		if node != nil && node.Type == NodeProjectHeader {
@@ -455,11 +507,7 @@ func (m *Model) handleListKeys(msg tea.KeyMsg) tea.Cmd {
 		if err := clipboard.Write(c.ID); err != nil {
 			m.setStatus("✗ Clipboard not available")
 		} else {
-			shortID := c.ID
-			if len(shortID) > 12 {
-				shortID = shortID[:12]
-			}
-			m.setStatus("📋 Copied ID: " + shortID)
+			m.setStatus("📋 Copied ID: " + shortID(c.ID))
 		}
 		return nil
 
@@ -634,32 +682,61 @@ func (m *Model) handleLogSearchKeys(msg tea.KeyMsg) tea.Cmd {
 	return cmd
 }
 
-func (m *Model) exportLogsToFile() tea.Cmd {
-	if len(m.logLines) == 0 {
-		m.setStatus("✗ No logs to export")
-		return nil
+func sanitizeFilenamePart(name string) string {
+	name = strings.TrimPrefix(strings.TrimSpace(name), "/")
+	var sb strings.Builder
+	for _, r := range name {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '-' || r == '_' {
+			sb.WriteRune(r)
+		} else if r == ' ' || r == '.' {
+			sb.WriteRune('-')
+		}
 	}
+	res := strings.Trim(sb.String(), "-")
+	if res == "" {
+		return "app"
+	}
+	return res
+}
+
+func (m *Model) filteredLogLinesForExport() (string, []string) {
 	c := m.selectedContainer()
 	containerName := "app"
 	if c != nil && c.Name != "" {
-		containerName = strings.TrimPrefix(c.Name, "/")
-		containerName = strings.ReplaceAll(containerName, " ", "-")
+		containerName = sanitizeFilenamePart(c.Name)
 	}
 	dateStr := time.Now().Format("2006-01-02")
 	filename := fmt.Sprintf("./%s-logs-%s.log", containerName, dateStr)
 
 	query := strings.TrimSpace(m.logSearchQuery)
 	queryLower := strings.ToLower(query)
-	var linesToSave []string
+	linesToSave := make([]string, 0, len(m.logLines))
 	for _, l := range m.logLines {
-		if queryLower != "" && !strings.Contains(strings.ToLower(l), queryLower) {
+		if !matchSeverity(l, m.logSeverityFilter) {
 			continue
+		}
+		if query != "" {
+			if m.logRegexSearch && m.logCompiledRegex != nil {
+				if !m.logCompiledRegex.MatchString(l) {
+					continue
+				}
+			} else if !strings.Contains(strings.ToLower(l), queryLower) {
+				continue
+			}
 		}
 		linesToSave = append(linesToSave, l)
 	}
+	return filename, linesToSave
+}
 
+func (m *Model) exportLogsToFile() tea.Cmd {
+	if len(m.logLines) == 0 {
+		m.setStatus("✗ No logs to export")
+		return nil
+	}
+	filename, linesToSave := m.filteredLogLinesForExport()
 	content := strings.Join(linesToSave, "\n") + "\n"
-	err := os.WriteFile(filename, []byte(content), 0644)
+	err := os.WriteFile(filename, []byte(content), 0600)
 	if err != nil {
 		m.setStatus(fmt.Sprintf("✗ Failed to export logs: %v", err))
 	} else {
@@ -676,7 +753,13 @@ func (m *Model) handleLogsKeys(msg tea.KeyMsg) tea.Cmd {
 		return textinput.Blink
 
 	case matchesKey(msg, keys.SaveLogs...):
-		return m.exportLogsToFile()
+		if len(m.logLines) == 0 {
+			m.setStatus("✗ No logs to export")
+			return nil
+		}
+		filename, linesToSave := m.filteredLogLinesForExport()
+		m.setStatus("⟳ Exporting logs…")
+		return exportLogsCmd(filename, linesToSave)
 
 	case matchesKey(msg, keys.ToggleTimestamps...):
 		m.showTimestamps = !m.showTimestamps
@@ -685,7 +768,12 @@ func (m *Model) handleLogsKeys(msg tea.KeyMsg) tea.Cmd {
 		} else {
 			m.setStatus("Timestamps: OFF")
 		}
-		return m.selectAndStreamContainerLogs()
+		if c := m.selectedContainer(); c != nil {
+			m.logLines = nil
+			m.refreshLogViewportContent()
+			return m.startLogStream(c.ID)
+		}
+		return nil
 
 	case matchesKey(msg, keys.ToggleRegex...):
 		m.logRegexSearch = !m.logRegexSearch
@@ -694,6 +782,10 @@ func (m *Model) handleLogsKeys(msg tea.KeyMsg) tea.Cmd {
 		} else {
 			m.setStatus("Regex search: OFF")
 		}
+		m.recompileLogRegex()
+		m.refreshLogViewportContent()
+		return nil
+
 	case matchesKey(msg, keys.SeverityFilter...):
 		m.logSeverityFilter = (m.logSeverityFilter + 1) % 4
 		names := []string{"ALL", "INFO+", "WARN+", "ERROR only"}
@@ -745,6 +837,10 @@ func (m *Model) handleLogsKeys(msg tea.KeyMsg) tea.Cmd {
 			m.setStatus("Follow: OFF")
 		}
 
+	case matchesKey(msg, keys.Top...):
+		m.logViewport.GotoTop()
+		m.logFollow = false
+
 	case matchesKey(msg, keys.Up...):
 		m.logViewport.LineUp(1)
 		m.logFollow = false
@@ -775,12 +871,19 @@ func (m *Model) handleLogsKeys(msg tea.KeyMsg) tea.Cmd {
 func (m *Model) startLogStream(containerID string) tea.Cmd {
 	m.cancelStream()
 	m.logContainerID = containerID
+	if m.logClearedView != nil && m.logClearedView[containerID] {
+		return openLogStreamTailCmd(m.provider, containerID, 0, m.showTimestamps)
+	}
+	maxTail := m.cfg.LogTailLimit
+	if maxTail <= 0 {
+		maxTail = logTailLines
+	}
 	tail := m.logViewport.Height
 	if tail <= 0 {
-		tail = logTailLines
+		tail = maxTail
 	}
-	if tail > logTailLines {
-		tail = logTailLines
+	if tail > maxTail {
+		tail = maxTail
 	}
 	return openLogStreamTailCmd(m.provider, containerID, tail, m.showTimestamps)
 }
@@ -796,6 +899,20 @@ func (m *Model) handleClearLogsConfirmation(msg tea.KeyMsg) tea.Cmd {
 		m.cancelStream()
 		m.setStatus("⟳ Clearing " + m.engine + " logs for " + c.Name + "…")
 		return clearContainerLogsCmd(m.provider, c.ID)
+	case "v", "V":
+		c := m.selectedContainer()
+		m.confirmClearLogs = false
+		if c == nil {
+			return nil
+		}
+		if m.logClearedView == nil {
+			m.logClearedView = make(map[string]bool)
+		}
+		m.logClearedView[c.ID] = true
+		m.logLines = nil
+		m.refreshLogViewportContent()
+		m.setStatus("✓ Log view cleared for " + c.Name + " (new logs only)")
+		return m.startLogStream(c.ID)
 	case "n", "N", "esc":
 		m.confirmClearLogs = false
 	}
@@ -988,14 +1105,6 @@ func (m *Model) handleEnvModalKeys(msg tea.KeyMsg) tea.Cmd {
 	case "esc", "q", "E", "e":
 		m.showEnvModal = false
 		return nil
-	case "up", "k":
-		m.envViewport.LineUp(1)
-	case "down", "j":
-		m.envViewport.LineDown(1)
-	case "pgup", "ctrl+u":
-		m.envViewport.PageUp()
-	case "pgdown", "ctrl+d":
-		m.envViewport.PageDown()
 	case "m":
 		m.envMaskSecrets = !m.envMaskSecrets
 		if m.envMaskSecrets {
@@ -1003,6 +1112,8 @@ func (m *Model) handleEnvModalKeys(msg tea.KeyMsg) tea.Cmd {
 		} else {
 			m.setStatus("🔓 Secrets revealed")
 		}
+	default:
+		handleViewportScrollKey(&m.envViewport, msg.String())
 	}
 	return nil
 }
@@ -1012,31 +1123,19 @@ func (m *Model) handleHealthModalKeys(msg tea.KeyMsg) tea.Cmd {
 	case "esc", "q", "H", "h":
 		m.showHealthModal = false
 		return nil
-	case "up", "k":
-		m.healthViewport.LineUp(1)
-	case "down", "j":
-		m.healthViewport.LineDown(1)
-	case "pgup", "ctrl+u":
-		m.healthViewport.PageUp()
-	case "pgdown", "ctrl+d":
-		m.healthViewport.PageDown()
+	default:
+		handleViewportScrollKey(&m.healthViewport, msg.String())
 	}
 	return nil
 }
 
 func (m *Model) handleGraphModalKeys(msg tea.KeyMsg) tea.Cmd {
 	switch msg.String() {
-	case "esc", "q", "g", "G":
+	case "esc", "q", "M", "m":
 		m.showGraphModal = false
 		return nil
-	case "up", "k":
-		m.graphViewport.LineUp(1)
-	case "down", "j":
-		m.graphViewport.LineDown(1)
-	case "pgup", "ctrl+u":
-		m.graphViewport.PageUp()
-	case "pgdown", "ctrl+d":
-		m.graphViewport.PageDown()
+	default:
+		handleViewportScrollKey(&m.graphViewport, msg.String())
 	}
 	return nil
 }
@@ -1139,8 +1238,7 @@ func (m *Model) handleSettingsModalKeys(msg tea.KeyMsg) tea.Cmd {
 		switch m.settingsCursor {
 		case 0: // Theme
 			m.showSettingsModal = false
-			m.showThemeMenu = true
-			m.initialTheme = m.cfg.Theme
+			m.openThemeMenu()
 		case 1: // Metrics Interval
 			m.settingsEditing = true
 			m.settingsInput.SetValue(strconv.Itoa(m.cfg.MetricsInterval))

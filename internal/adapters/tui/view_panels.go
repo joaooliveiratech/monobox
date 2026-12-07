@@ -147,7 +147,7 @@ func (m *Model) renderProjectHeaderRow(index int, node TreeNode, maxWidth int) s
 
 	var prefix string
 	if selected {
-		prefix = lipgloss.NewStyle().Foreground(ui.ColorCyan).Bold(true).Render("▶ ")
+		prefix = ui.CyanBoldStyle.Render("▶ ")
 	} else {
 		prefix = "  "
 	}
@@ -156,13 +156,13 @@ func (m *Model) renderProjectHeaderRow(index int, node TreeNode, maxWidth int) s
 	if !node.Expanded {
 		toggleIcon = "[+] "
 	}
-	toggleIcon = lipgloss.NewStyle().Foreground(ui.ColorBox).Bold(true).Render(toggleIcon)
+	toggleIcon = ui.BoxBoldStyle.Render(toggleIcon)
 
 	projName := node.ProjectName
 	if selected {
-		projName = lipgloss.NewStyle().Foreground(ui.ColorFg).Bold(true).Render(projName)
+		projName = ui.SelectedItemStyle.Render(projName)
 	} else {
-		projName = lipgloss.NewStyle().Foreground(ui.ColorFg).Render(projName)
+		projName = ui.NormalItemStyle.Render(projName)
 	}
 
 	badge := fmt.Sprintf("(%d containers)", node.TotalCount)
@@ -184,7 +184,7 @@ func (m *Model) renderContainerRow(index int, node TreeNode, maxWidth int) strin
 
 	var prefix string
 	if selected {
-		prefix = lipgloss.NewStyle().Foreground(ui.ColorCyan).Bold(true).Render("▶ ")
+		prefix = ui.CyanBoldStyle.Render("▶ ")
 	} else {
 		prefix = "  "
 	}
@@ -224,9 +224,9 @@ func (m *Model) renderContainerRow(index int, node TreeNode, maxWidth int) strin
 
 	var nameStr string
 	if selected {
-		nameStr = lipgloss.NewStyle().Foreground(ui.ColorFg).Bold(true).Render(name)
+		nameStr = ui.SelectedItemStyle.Render(name)
 	} else {
-		nameStr = lipgloss.NewStyle().Foreground(ui.ColorFg).Render(name)
+		nameStr = ui.NormalItemStyle.Render(name)
 	}
 
 	leftContent := prefix + treeBranch + iconStr + " " + nameStr
@@ -371,30 +371,30 @@ func parseMemPercVal(memStr string) float64 {
 func statusBadgeStyled(c containerItem, maxWidth int) string {
 	text := statusBadgeText(c, maxWidth)
 	if c.starting {
-		return lipgloss.NewStyle().Foreground(ui.ColorWarning).Bold(true).Render(text)
+		return ui.WarningStyle.Render(text)
 	}
 	if c.Status == domain.StatusRunning {
 		cpuFloat := parseCPUVal(c.CPU)
 		memPercFloat := parseMemPercVal(c.Mem)
 		if cpuFloat >= 90.0 || memPercFloat >= 90.0 {
-			return lipgloss.NewStyle().Foreground(ui.ColorError).Bold(true).Render("🔥 CRITICAL")
+			return ui.ErrorStyle.Render("🔥 CRITICAL")
 		}
 		if cpuFloat >= 80.0 || memPercFloat >= 80.0 {
-			return lipgloss.NewStyle().Foreground(ui.ColorWarning).Bold(true).Render("⚡ HIGH LOAD")
+			return ui.WarningStyle.Render("⚡ HIGH LOAD")
 		}
 		switch c.Health {
 		case domain.HealthHealthy:
-			return lipgloss.NewStyle().Foreground(ui.ColorSuccess).Bold(true).Render(text)
+			return ui.SuccessStyle.Render(text)
 		case domain.HealthUnhealthy:
-			return lipgloss.NewStyle().Foreground(ui.ColorError).Bold(true).Render(text)
+			return ui.ErrorStyle.Render(text)
 		case domain.HealthStarting:
-			return lipgloss.NewStyle().Foreground(ui.ColorWarning).Bold(true).Render(text)
+			return ui.WarningStyle.Render(text)
 		}
-		return lipgloss.NewStyle().Foreground(ui.ColorSuccess).Bold(true).Render(text)
+		return ui.SuccessStyle.Render(text)
 	}
 	switch c.Status {
 	case domain.StatusPaused:
-		return lipgloss.NewStyle().Foreground(ui.ColorWarning).Bold(true).Render(text)
+		return ui.WarningStyle.Render(text)
 	default:
 		return ui.SubtleStyle.Render(text)
 	}
@@ -527,6 +527,22 @@ func (m *Model) renderDetailPanel(width, height int) string {
 		}
 
 		if details := m.inspectDetailsCache[c.ID]; details != nil {
+			if len(details.Command) > 0 || len(details.Entrypoint) > 0 {
+				cmdParts := append([]string{}, details.Entrypoint...)
+				cmdParts = append(cmdParts, details.Command...)
+				cmdStr := strings.Join(cmdParts, " ")
+				if lipgloss.Width(cmdStr) > portsMax {
+					cmdStr = truncateRunes(cmdStr, portsMax)
+				}
+				cardLines = append(cardLines, fmt.Sprintf("  %-10s %s", "CMD:", ui.SubtleStyle.Render(cmdStr)))
+			}
+			if details.RestartPolicy != "" && details.RestartPolicy != "no" {
+				rp := details.RestartPolicy
+				if details.RestartCount > 0 {
+					rp = fmt.Sprintf("%s (%d restarts)", rp, details.RestartCount)
+				}
+				cardLines = append(cardLines, fmt.Sprintf("  %-10s %s", "RESTART:", ui.ValueStyle.Render(rp)))
+			}
 			if len(details.Networks) > 0 {
 				var netStrs []string
 				for _, n := range details.Networks {
@@ -578,11 +594,7 @@ func (m *Model) renderDetailPanel(width, height int) string {
 		cardLines = append(cardLines, fmt.Sprintf("  %-10s %s", "STATUS:", statusStr))
 		cardLines = append(cardLines, fmt.Sprintf("  %-10s %s", "ENGINE:", ui.SubtleStyle.Render(string(c.Engine))))
 		if c.ID != "" {
-			shortID := c.ID
-			if len(shortID) > 12 {
-				shortID = shortID[:12]
-			}
-			cardLines = append(cardLines, fmt.Sprintf("  %-10s %s", "ID:", ui.SubtleStyle.Render(shortID)))
+			cardLines = append(cardLines, fmt.Sprintf("  %-10s %s", "ID:", ui.SubtleStyle.Render(shortID(c.ID))))
 		}
 		if c.IsRunning() {
 			cpuVal := c.CPU
@@ -648,14 +660,16 @@ func (m *Model) renderDetailPanel(width, height int) string {
 		cardLines = append(cardLines, ui.LabelStyle.Render("  QUICK ACTIONS"))
 		shortcuts := []string{
 			renderDetailShortcut("enter", "logs"),
-			renderDetailShortcut("i", "inspect"),
+			renderDetailShortcut("i", "details"),
+			renderDetailShortcut("c", "clear logs"),
 			renderDetailShortcut("r", "restart"),
 		}
 		if c.IsRunning() {
 			shortcuts = append(shortcuts,
 				renderDetailShortcut("e", "shell"),
-				renderDetailShortcut("E", "environment"),
-				renderDetailShortcut("H", "health logs"),
+				renderDetailShortcut("M", "metrics"),
+				renderDetailShortcut("E", "env"),
+				renderDetailShortcut("H", "health"),
 			)
 			if c.IsRedis() {
 				shortcuts = append(shortcuts, renderDetailShortcut("K", "redis keys"))
@@ -690,8 +704,8 @@ func (m *Model) renderDetailPanel(width, height int) string {
 			}
 			for _, line := range m.logLines[start:] {
 				formatted := formatRecentLogLine(line)
-				if lipgloss.Width(formatted) > divWidth {
-					formatted = truncateRunes(formatted, divWidth)
+				if ansi.StringWidth(formatted) > divWidth {
+					formatted = ansi.Truncate(formatted, divWidth, "…")
 				}
 				cardLines = append(cardLines, "   "+formatted)
 			}

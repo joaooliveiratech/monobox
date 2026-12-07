@@ -69,6 +69,21 @@ var (
 	StatusErrorStyle   lipgloss.Style
 )
 
+var (
+	CyanBoldStyle       lipgloss.Style
+	CyanStyle           lipgloss.Style
+	BoxBoldStyle        lipgloss.Style
+	BorderStyle         lipgloss.Style
+	LogMatchStyle       lipgloss.Style
+	LogErrKeywordStyle  lipgloss.Style
+	LogWarnKeywordStyle lipgloss.Style
+	SparkTrackStyle     lipgloss.Style
+	SparkErrStyle       lipgloss.Style
+	SparkWarnStyle      lipgloss.Style
+	SparkCyanStyle      lipgloss.Style
+	SparkSuccessStyle   lipgloss.Style
+)
+
 func init() {
 	ApplyTheme("Tokyo Night")
 }
@@ -360,4 +375,46 @@ func ApplyTheme(name string) {
 	CursorStyle = lipgloss.NewStyle().
 		Foreground(ColorAccent).
 		Bold(true)
+
+	CyanBoldStyle = lipgloss.NewStyle().
+		Foreground(ColorCyan).
+		Bold(true)
+
+	CyanStyle = lipgloss.NewStyle().
+		Foreground(ColorCyan)
+
+	BoxBoldStyle = lipgloss.NewStyle().
+		Foreground(ColorBox).
+		Bold(true)
+
+	BorderStyle = lipgloss.NewStyle().
+		Foreground(ColorBorder)
+
+	LogMatchStyle = lipgloss.NewStyle().
+		Background(ColorWarning).
+		Foreground(ColorBg).
+		Bold(true)
+
+	LogErrKeywordStyle = lipgloss.NewStyle().
+		Foreground(ColorError).
+		Bold(true)
+
+	LogWarnKeywordStyle = lipgloss.NewStyle().
+		Foreground(ColorWarning).
+		Bold(true)
+
+	SparkTrackStyle = lipgloss.NewStyle().
+		Foreground(ColorBorder)
+
+	SparkErrStyle = lipgloss.NewStyle().
+		Foreground(ColorError)
+
+	SparkWarnStyle = lipgloss.NewStyle().
+		Foreground(ColorWarning)
+
+	SparkCyanStyle = lipgloss.NewStyle().
+		Foreground(ColorCyan)
+
+	SparkSuccessStyle = lipgloss.NewStyle().
+		Foreground(ColorSuccess)
 }

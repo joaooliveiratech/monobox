@@ -78,7 +78,7 @@ var keys = keyMap{
 	ThemeMenu:        []string{"T"},
 	EnvModal:         []string{"E"},
 	HealthModal:      []string{"H"},
-	Graph:            []string{"g"},
+	Graph:            []string{"M"},
 	ToggleRegex:      []string{"ctrl+r"},
 	CopyID:           []string{"y"},
 	CopyInfo:         []string{"Y"},

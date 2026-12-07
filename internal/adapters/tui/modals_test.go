@@ -373,3 +373,91 @@ func TestFormatRecentLogLine(t *testing.T) {
 		t.Errorf("expected formatted error line, got: %s", formattedErr)
 	}
 }
+
+func TestGraphModalOpensWithMKeyWithoutShadowingTop(t *testing.T) {
+	provider := &mockRedisProvider{
+		containers: []domain.Container{
+			{ID: "c1", Name: "app1", Status: domain.StatusRunning},
+			{ID: "c2", Name: "app2", Status: domain.StatusRunning},
+		},
+	}
+	m := NewModel(provider, "docker")
+	m.showSplash = false
+	m.ApplyContainersLoaded(provider.containers)
+	m.cursor = 1
+
+	// 'g' jumps to top
+	m.handleKeys(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'g'}})
+	if m.cursor != 0 || m.showGraphModal {
+		t.Fatalf("expected 'g' to jump to top (cursor=0, showGraphModal=false), got cursor=%d showGraph=%v", m.cursor, m.showGraphModal)
+	}
+
+	// 'M' opens metrics graph modal
+	m.handleKeys(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'M'}})
+	if !m.showGraphModal {
+		t.Fatal("expected 'M' to open metrics graph modal")
+	}
+
+	// 'M' closes metrics graph modal
+	m.handleKeys(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'M'}})
+	if m.showGraphModal {
+		t.Fatal("expected 'M' to close metrics graph modal")
+	}
+}
+
+func TestInspectBackgroundDoesNotOpenInspectModal(t *testing.T) {
+	provider := &mockRedisProvider{
+		containers: []domain.Container{
+			{ID: "c1", Name: "app1", Status: domain.StatusRunning},
+		},
+	}
+	m := NewModel(provider, "docker")
+	m.showSplash = false
+	m.ApplyContainersLoaded(provider.containers)
+
+	m.handleInspectDone(inspectDoneMsg{
+		containerID: "c1",
+		content:     `[{"Config":{"Env":["FOO=bar"]}}]`,
+		purpose:     inspectPurposeBackground,
+	})
+	if m.showInspect {
+		t.Fatal("background inspect must not open inspect modal")
+	}
+	if m.inspectDetailsCache["c1"] == nil || len(m.inspectDetailsCache["c1"].Env) != 1 {
+		t.Fatal("expected background inspect to populate inspectDetailsCache")
+	}
+
+	// Modal inspect opens in structured Details mode and Tab switches to Raw JSON
+	m.handleInspectDone(inspectDoneMsg{
+		containerID: "c1",
+		content:     `[{"Config":{"Image":"nginx:latest","Env":["FOO=bar"]}}]`,
+		purpose:     inspectPurposeModal,
+	})
+	if !m.showInspect || m.inspectRawMode {
+		t.Fatalf("expected showInspect=true and inspectRawMode=false, got show=%v raw=%v", m.showInspect, m.inspectRawMode)
+	}
+	if !strings.Contains(m.inspectViewport.View(), "OVERVIEW") {
+		t.Errorf("expected structured details view, got:\n%s", m.inspectViewport.View())
+	}
+
+	m.handleInspectKeys(tea.KeyMsg{Type: tea.KeyTab})
+	if !m.inspectRawMode {
+		t.Fatal("expected Tab to switch to raw JSON mode")
+	}
+}
+
+func TestSensitiveKeyDetectionAndUTF8Masking(t *testing.T) {
+	sensitive := []string{"PASSWORD", "DB_PASSWORD", "SECRET", "JWT_TOKEN", "DATABASE_URL", "API_KEY", "AUTH_HEADER"}
+	for _, k := range sensitive {
+		if !isSensitiveKey(k) {
+			t.Errorf("expected %q to be detected as sensitive", k)
+		}
+	}
+	if isSensitiveKey("PORT") || isSensitiveKey("NODE_ENV") {
+		t.Error("non-sensitive keys falsely flagged")
+	}
+	masked := maskValue("sécrêtValue123")
+	if !strings.HasPrefix(masked, "sé") || !strings.HasSuffix(masked, "23") {
+		t.Errorf("expected UTF-8 safe masking, got %q", masked)
+	}
+}

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"fmt"
 	"os/exec"
 	"strings"
@@ -22,13 +23,20 @@ func NewPodmanProvider() *PodmanProvider {
 }
 
 func (p *PodmanProvider) ClearLogs(id string) error {
-	out, err := exec.Command("podman", "inspect", "--format", "{{.HostConfig.LogConfig.Path}}", id).Output()
+	if err := validateArg("container ID", id); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), cmdTimeoutDefault)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "podman", "inspect", "--format", "{{.HostConfig.LogConfig.Path}}", id).Output()
 	if err != nil {
 		return fmt.Errorf("inspect log path: %w", err)
 	}
 	logPath := strings.TrimSpace(string(out))
 	if logPath == "" || logPath == "<no value>" {
-		out, err = exec.Command("podman", "inspect", "--format", "{{.LogPath}}", id).Output()
+		ctx2, cancel2 := context.WithTimeout(context.Background(), cmdTimeoutDefault)
+		defer cancel2()
+		out, err = exec.CommandContext(ctx2, "podman", "inspect", "--format", "{{.LogPath}}", id).Output()
 		if err != nil {
 			return fmt.Errorf("inspect log path: %w", err)
 		}
@@ -38,12 +46,4 @@ func (p *PodmanProvider) ClearLogs(id string) error {
 		return fmt.Errorf("no local log path found for container %s", id)
 	}
 	return clearLogFile(logPath)
-}
-
-func runCmd(binary string, args ...string) error {
-	out, err := exec.Command(binary, args...).CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("%s %s: %s", binary, strings.Join(args, " "), strings.TrimSpace(string(out)))
-	}
-	return nil
 }

@@ -82,7 +82,7 @@ go build -buildvcs=false -o monobox ./cmd/monobox
 - **System Prune Modal (`P`)** — reclaim disk space by safely removing stopped containers, unused networks, and dangling/unused images
 - **In-App Settings Editor (`S`)** — customize themes, refresh rates, log line & tail limits directly in the TUI
 - **Clipboard Integration (`y` / `Y`)** — one-key copy of container IDs or full container metadata
-- **Historical Metrics Graph (`g`)** — full-screen CPU & Memory timeline chart with min/max/current stats
+- **Historical Metrics Graph (`M`)** — full-screen CPU & Memory timeline chart with min/max/current stats
 - **Port Conflict Detection (`⚠️`)** — automatic detection and confirmation guard before starting containers with occupied host ports
 - **Interactive Theme Menu (`T`)** — switch themes in real time (Tokyo Night, Dracula, Nord, Gruvbox, Monokai, One Dark)
 - **User Config (`~/.config/monobox/config.yaml`)** — atomic writes with restrictive permissions (`0600` file, `0700` dir)
@@ -126,7 +126,9 @@ go build -buildvcs=false -o monobox ./cmd/monobox
 | `e` / `x` | Exec interactive shell (bash / sh / ash fallback) |
 | `E` | View Environment Variables modal (`m` to toggle secret masking) |
 | `H` | View Healthcheck Probe Logs modal |
-| `i` | Inspect container configuration (JSON) |
+| `i` | Inspect container details (`Tab` toggles Raw JSON, `y` copies) |
+| `M` | Historical CPU & Memory metrics graph modal |
+| `c` / `Ctrl+L` | Clear container logs (truncate engine logs or clear view only) |
 | `s` | Start / stop toggle |
 | `p` | Pause / unpause container |
 | `r` | Restart container |
@@ -145,6 +147,7 @@ go build -buildvcs=false -o monobox ./cmd/monobox
 | `↑↓` / `jk` | Scroll logs |
 | `PgUp` / `Ctrl+U` | Page up |
 | `PgDn` / `Ctrl+D` | Page down |
+| `g` / `Home` | Jump to top |
 | `End` / `G` | Jump to bottom |
 | `f` | Toggle follow mode |
 | `t` | Toggle log timestamps |
@@ -152,8 +155,8 @@ go build -buildvcs=false -o monobox ./cmd/monobox
 | `/` | Search / filter logs |
 | `n` / `N` | Next / previous search match |
 | `Ctrl+R` | Toggle Regex pattern search |
-| `s` / `Ctrl+S` | Export logs to `.log` file |
-| `c` / `Ctrl+L` | Clear engine log history (confirms with `y` / `n`) |
+| `s` / `Ctrl+S` | Export logs to `.log` file (`0600` permissions) |
+| `c` / `Ctrl+L` | Clear logs (`y` truncate engine logs, `v` clear view only) |
 | `Esc` | Back to container list |
 
 ---
