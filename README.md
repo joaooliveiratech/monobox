@@ -2,20 +2,19 @@
 
 <p align="center">
   <a href="https://github.com/joaooliveiratech/monobox/releases/latest"><img src="https://img.shields.io/github/v/release/joaooliveiratech/monobox?color=7aa2f7&label=tag&logo=github&style=flat-square" alt="Latest Tag"></a>
-  <a href="https://github.com/joaooliveiratech/monobox/releases/latest"><img src="https://img.shields.io/github/downloads/joaooliveiratech/monobox/total?color=9ece6a&label=downloads&logo=github&style=flat-square" alt="Total Downloads"></a>
-  <a href="https://goreportcard.com/report/github.com/joaooliveiratech/monobox"><img src="https://goreportcard.com/badge/github.com/joaooliveiratech/monobox?style=flat-square" alt="Go Report Card"></a>
-  <a href="https://github.com/joaooliveiratech/homebrew-tap"><img src="https://img.shields.io/badge/homebrew-v0.0.9-b8ff3d?logo=homebrew&style=flat-square" alt="Homebrew Version"></a>
+  <a href="https://github.com/joaooliveiratech/monobox"><img src="https://img.shields.io/badge/rust-2024-dea584?logo=rust&style=flat-square" alt="Rust 2024"></a>
+  <a href="https://github.com/joaooliveiratech/monobox"><img src="https://img.shields.io/badge/version-v0.1.0-b8ff3d?style=flat-square" alt="Version"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/joaooliveiratech/monobox"><strong>MonoBox v0.0.9 · joaooliveiratech/monobox</strong></a>
+  <a href="https://github.com/joaooliveiratech/monobox"><strong>MonoBox v0.1.0 · joaooliveiratech/monobox</strong></a>
 </p>
 
-**Terminal UI for Docker and Podman containers.** A TUI tool that lists all your containers with live status, log streaming, and one-key lifecycle actions — with confirmation guards for every mutating command.
+**Terminal UI for Docker and Podman containers.** A fast, native Rust TUI tool that lists all your containers with live status, log streaming, and one-key lifecycle actions — with confirmation guards for every mutating command.
 
 ![MonoBox Demo](img/demo.gif)
 
-Built with [Bubble Tea](https://github.com/charmbracelet/bubbletea), [Lip Gloss](https://github.com/charmbracelet/lipgloss), and [Bubbles](https://github.com/charmbracelet/bubbles).
+Built with [Ratatui](https://ratatui.rs/), [Crossterm](https://github.com/crossterm-rs/crossterm), and [Tokio](https://tokio.rs/).
 
 ---
 
@@ -41,32 +40,21 @@ Searchable multi-column shortcuts reference (`?` / `Ctrl+P`):
 
 ## Installation
 
-### Option 1 — Homebrew (macOS & Linux)
-
-```bash
-brew tap joaooliveiratech/tap
-brew install monobox
-```
-
-### Option 2 — Pre-built binary
-
-Download the latest release for your platform from the [Releases page](https://github.com/joaooliveiratech/monobox/releases/latest).
-
-### Option 3 — Install with `go install`
-
-```bash
-go install github.com/joaooliveiratech/monobox/cmd/monobox@latest
-```
-
-> Requires Go 1.25.0 or later.
-
-### Option 4 — Build from source
+### Option 1 — Build & Install from source (Cargo / Make)
 
 ```bash
 git clone https://github.com/joaooliveiratech/monobox.git
 cd monobox
-go build -buildvcs=false -o monobox ./cmd/monobox
+make install-local
 ```
+
+Or with Cargo directly:
+
+```bash
+cargo install --path .
+```
+
+> Requires Rust (edition 2024).
 
 ---
 
@@ -183,19 +171,24 @@ go build -buildvcs=false -o monobox ./cmd/monobox
 
 ```
 monobox/
-├── cmd/monobox/          # Entry point
-├── internal/
-│   ├── domain/           # Core entities: Container, ContainerProvider interface
+├── src/
+│   ├── main.rs               # Entry point & CLI flags
+│   ├── lib.rs                # Library root
+│   ├── domain/               # Core entities: Container, ContainerProvider trait, inspect parser
 │   ├── adapters/
-│   │   ├── engine/       # Docker & Podman providers (exec-based, no shell injection)
-│   │   └── tui/          # Bubble Tea UI: model, update, view, keys, commands
+│   │   ├── engine/           # Docker & Podman providers (tokio::process::Command, discrete args)
+│   │   └── tui/              # Ratatui + Crossterm UI: event loop, state, update, views, modals
 │   └── pkg/
-│       ├── ui/           # Shared Lip Gloss styles and theme system
-│       └── logging/      # File-based slog logger (0600 permissions)
-└── .goreleaser.yaml      # Multi-platform release config
+│       ├── ui/               # Theme palette (6 themes) and sparkline/mini-bar renderers
+│       ├── config.rs         # Atomic YAML config (~/.config/monobox/config.yaml, 0600)
+│       ├── clipboard.rs      # Native OS clipboard via arboard
+│       └── logging.rs        # Rotating file logger (0600 permissions)
+├── tests/                    # Integration tests
+├── Cargo.toml
+└── Makefile
 ```
 
-**Security note:** Container commands use `exec.Command` with discrete arguments — zero shell injection vectors. Log files are created with `0600` permissions. The Docker Desktop log-clear helper runs in a read-only, capability-dropped container with `--network none`.
+**Security note:** Container commands use `tokio::process::Command` with discrete arguments — zero shell injection vectors. Log files and config files are created with `0600` permissions. The Docker Desktop log-clear helper runs in a read-only, capability-dropped container with `--network none`.
 
 ---
 
