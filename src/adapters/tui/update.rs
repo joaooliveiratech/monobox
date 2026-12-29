@@ -1511,16 +1511,16 @@ impl App {
                 } else {
                     self.theme_cursor = THEMES.len() - 1;
                 }
-                self.theme = THEMES[self.theme_cursor];
+                self.theme = Theme::from_spec(THEMES[self.theme_cursor]);
             }
             KeyCode::Down | KeyCode::Char('j') => {
                 self.theme_cursor = (self.theme_cursor + 1) % THEMES.len();
-                self.theme = THEMES[self.theme_cursor];
+                self.theme = Theme::from_spec(THEMES[self.theme_cursor]);
             }
             KeyCode::Enter => {
                 let selected = THEMES[self.theme_cursor];
                 self.cfg.theme = selected.name.to_string();
-                self.theme = selected;
+                self.theme = Theme::from_spec(selected);
                 self.show_theme_menu = false;
                 match config::save(&self.cfg) {
                     Ok(()) => self.set_status(format!("✓ Theme set to {}", selected.name)),
@@ -1689,6 +1689,48 @@ impl App {
             KeyCode::Down | KeyCode::Char('j') => {
                 self.settings_cursor = (self.settings_cursor + 1) % NUM_SETTINGS;
             }
+            KeyCode::Left | KeyCode::Char('h') => match self.settings_cursor {
+                0 => {
+                    let cur = THEMES
+                        .iter()
+                        .position(|t| t.name.eq_ignore_ascii_case(&self.cfg.theme))
+                        .unwrap_or(0);
+                    let prev = if cur > 0 { cur - 1 } else { THEMES.len() - 1 };
+                    let spec = THEMES[prev];
+                    self.cfg.theme = spec.name.to_string();
+                    self.theme = Theme::from_spec(spec);
+                    let _ = config::save(&self.cfg);
+                    self.set_status(format!("✓ Theme set to {}", spec.name));
+                }
+                4 => {
+                    self.cfg.show_timestamps = !self.cfg.show_timestamps;
+                    self.show_timestamps = self.cfg.show_timestamps;
+                    let _ = config::save(&self.cfg);
+                    self.set_status(format!("Timestamps: {}", self.show_timestamps));
+                }
+                _ => {}
+            },
+            KeyCode::Right | KeyCode::Char('l') => match self.settings_cursor {
+                0 => {
+                    let cur = THEMES
+                        .iter()
+                        .position(|t| t.name.eq_ignore_ascii_case(&self.cfg.theme))
+                        .unwrap_or(0);
+                    let next = (cur + 1) % THEMES.len();
+                    let spec = THEMES[next];
+                    self.cfg.theme = spec.name.to_string();
+                    self.theme = Theme::from_spec(spec);
+                    let _ = config::save(&self.cfg);
+                    self.set_status(format!("✓ Theme set to {}", spec.name));
+                }
+                4 => {
+                    self.cfg.show_timestamps = !self.cfg.show_timestamps;
+                    self.show_timestamps = self.cfg.show_timestamps;
+                    let _ = config::save(&self.cfg);
+                    self.set_status(format!("Timestamps: {}", self.show_timestamps));
+                }
+                _ => {}
+            },
             KeyCode::Enter | KeyCode::Char(' ') => match self.settings_cursor {
                 0 => {
                     self.show_settings_modal = false;
@@ -1879,7 +1921,7 @@ impl App {
                     } else if !up && self.theme_cursor + 1 < THEMES.len() {
                         self.theme_cursor += 1;
                     }
-                    self.theme = THEMES[self.theme_cursor];
+                    self.theme = Theme::from_spec(THEMES[self.theme_cursor]);
                     return;
                 }
                 if self.show_settings_modal {

@@ -42,8 +42,9 @@ scratch/
 *.log.old
 *.tmp
 
-# Local media exports (keep GIFs for README, skip raw videos)
+# Local media exports (keep README demo video & GIF, skip other raw videos)
 *.mp4
+!img/demo.mp4
 *.mov
 
 # Editor/backup leftovers

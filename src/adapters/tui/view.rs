@@ -4,7 +4,10 @@ use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Paragraph, Wrap};
+use ratatui::widgets::{
+    Block, BorderType, Borders, Padding, Paragraph, Scrollbar, ScrollbarOrientation,
+    ScrollbarState, Wrap,
+};
 use regex::Regex;
 use unicode_width::UnicodeWidthStr;
 
@@ -28,6 +31,12 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         return;
     }
 
+    // Paint cohesive theme canvas background across the entire frame.
+    frame.render_widget(
+        Block::default().style(Style::default().bg(app.theme.bg)),
+        area,
+    );
+
     if app.show_splash {
         render_splash(frame, area, app);
         return;
@@ -35,8 +44,8 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
 
     if area.width < MIN_TERMINAL_WIDTH || area.height < MIN_TERMINAL_HEIGHT {
         let msg = format!(
-            "Terminal too small.\nResize to at least {}×{}.",
-            MIN_TERMINAL_WIDTH, MIN_TERMINAL_HEIGHT
+            "Terminal too small ({}×{}).\nResize to at least {}×{}.",
+            area.width, area.height, MIN_TERMINAL_WIDTH, MIN_TERMINAL_HEIGHT
         );
         let p = Paragraph::new(msg)
             .style(app.theme.error())
@@ -46,72 +55,11 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         return;
     }
 
-    // Check full-screen/centered modals
-    if app.confirm_port_conflict {
-        view_modals::render_port_conflict_modal(frame, area, app);
-        return;
-    }
-    if app.confirm_clear_logs {
-        view_modals::render_clear_logs_confirmation(frame, area, app);
-        return;
-    }
-    if app.confirm_remove {
-        view_modals::render_remove_confirmation(frame, area, app);
-        return;
-    }
-    if app.confirm_batch_action.is_some() {
-        view_modals::render_batch_confirmation(frame, area, app);
-        return;
-    }
-    if app.confirm_redis_delete {
-        view_modals::render_redis_delete_confirmation(frame, area, app);
-        return;
-    }
-    if app.confirm_redis_flush {
-        view_modals::render_redis_flush_confirmation(frame, area, app);
-        return;
-    }
-    if app.show_redis_modal {
-        view_modals::render_redis_modal(frame, area, app);
-        return;
-    }
-    if app.show_help {
-        view_modals::render_help_overlay(frame, area, app);
-        return;
-    }
-    if app.show_prune_modal {
-        view_modals::render_prune_modal(frame, area, app);
-        return;
-    }
-    if app.show_settings_modal {
-        view_modals::render_settings_modal(frame, area, app);
-        return;
-    }
-    if app.show_theme_menu {
-        view_modals::render_theme_menu_modal(frame, area, app);
-        return;
-    }
-    if app.show_graph_modal {
-        view_modals::render_graph_modal(frame, area, app);
-        return;
-    }
-    if app.show_env_modal {
-        view_modals::render_env_modal(frame, area, app);
-        return;
-    }
-    if app.show_health_modal {
-        view_modals::render_health_modal(frame, area, app);
-        return;
-    }
-    if app.show_inspect {
-        view_modals::render_inspect_modal(frame, area, app);
-        return;
-    }
-
+    // Always render base workspace first so floating modals preserve spatial context.
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Length(2),
+            Constraint::Length(1),
             Constraint::Min(5),
             Constraint::Length(1),
         ])
@@ -120,6 +68,73 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     render_header(frame, chunks[0], app);
     render_body(frame, chunks[1], app);
     render_footer(frame, chunks[2], app);
+
+    // Float active modal over dimmed backdrop (matching MonoGit overlay architecture).
+    let has_modal = app.confirm_port_conflict
+        || app.confirm_clear_logs
+        || app.confirm_remove
+        || app.confirm_batch_action.is_some()
+        || app.confirm_redis_delete
+        || app.confirm_redis_flush
+        || app.show_redis_modal
+        || app.show_help
+        || app.show_prune_modal
+        || app.show_settings_modal
+        || app.show_theme_menu
+        || app.show_graph_modal
+        || app.show_env_modal
+        || app.show_health_modal
+        || app.show_inspect;
+
+    if !has_modal {
+        return;
+    }
+
+    dim_backdrop(frame, area);
+
+    if app.confirm_port_conflict {
+        view_modals::render_port_conflict_modal(frame, area, app);
+    } else if app.confirm_clear_logs {
+        view_modals::render_clear_logs_confirmation(frame, area, app);
+    } else if app.confirm_remove {
+        view_modals::render_remove_confirmation(frame, area, app);
+    } else if app.confirm_batch_action.is_some() {
+        view_modals::render_batch_confirmation(frame, area, app);
+    } else if app.confirm_redis_delete {
+        view_modals::render_redis_delete_confirmation(frame, area, app);
+    } else if app.confirm_redis_flush {
+        view_modals::render_redis_flush_confirmation(frame, area, app);
+    } else if app.show_redis_modal {
+        view_modals::render_redis_modal(frame, area, app);
+    } else if app.show_help {
+        view_modals::render_help_overlay(frame, area, app);
+    } else if app.show_prune_modal {
+        view_modals::render_prune_modal(frame, area, app);
+    } else if app.show_settings_modal {
+        view_modals::render_settings_modal(frame, area, app);
+    } else if app.show_theme_menu {
+        view_modals::render_theme_menu_modal(frame, area, app);
+    } else if app.show_graph_modal {
+        view_modals::render_graph_modal(frame, area, app);
+    } else if app.show_env_modal {
+        view_modals::render_env_modal(frame, area, app);
+    } else if app.show_health_modal {
+        view_modals::render_health_modal(frame, area, app);
+    } else if app.show_inspect {
+        view_modals::render_inspect_modal(frame, area, app);
+    }
+}
+
+/// Applies a subtle dim modifier across the background buffer before drawing a floating modal.
+fn dim_backdrop(frame: &mut Frame, area: Rect) {
+    let buf = frame.buffer_mut();
+    for y in area.top()..area.bottom() {
+        for x in area.left()..area.right() {
+            if let Some(cell) = buf.cell_mut((x, y)) {
+                cell.set_style(cell.style().add_modifier(Modifier::DIM));
+            }
+        }
+    }
 }
 
 pub fn brand_wordmark_spans(theme: &Theme) -> Vec<Span<'static>> {
@@ -129,128 +144,115 @@ pub fn brand_wordmark_spans(theme: &Theme) -> Vec<Span<'static>> {
     ]
 }
 
+pub fn pad_line_to_width<'a>(mut spans: Vec<Span<'a>>, width: usize, bg_style: Style) -> Line<'a> {
+    let used: usize = spans.iter().map(|s| s.width()).sum();
+    if used < width {
+        spans.push(Span::styled(" ".repeat(width - used), bg_style));
+    }
+    Line::from(spans)
+}
+
+pub fn render_vertical_scrollbar(
+    frame: &mut Frame,
+    t: &Theme,
+    area: Rect,
+    total: usize,
+    viewport: usize,
+    position: usize,
+) {
+    if total <= viewport || viewport == 0 {
+        return;
+    }
+    let mut state = ScrollbarState::new(total.saturating_sub(viewport)).position(position);
+    let scrollbar = Scrollbar::new(ScrollbarOrientation::VerticalRight)
+        .begin_symbol(None)
+        .end_symbol(None)
+        .track_symbol(Some("│"))
+        .thumb_symbol("┃")
+        .track_style(Style::default().fg(t.border_dim))
+        .thumb_style(Style::default().fg(t.highlight));
+    frame.render_stateful_widget(scrollbar, area, &mut state);
+}
+
 fn render_splash(frame: &mut Frame, area: Rect, app: &App) {
     let t = &app.theme;
-    let bar_width = 20usize;
+    let bar_width = 24usize;
     let filled = (app.splash_frame * 2) % (bar_width + 1);
-    let bar = format!("{}{}", "█".repeat(filled), "░".repeat(bar_width - filled));
+    let bar_filled = "━".repeat(filled);
+    let bar_empty = "─".repeat(bar_width - filled);
 
     let lines = vec![
-        Line::from(brand_wordmark_spans(t)),
-        Line::from(Span::styled("container dashboard", t.subtle())),
         Line::from(""),
+        Line::from(vec![
+            Span::styled(" Mono", t.brand_mono()),
+            Span::styled("Box ", t.brand_box()),
+        ]),
         Line::from(Span::styled(
-            "Docker & Podman container manager for your terminal",
+            "Docker & Podman container dashboard",
             t.subtle(),
         )),
         Line::from(""),
-        Line::from(Span::styled(bar, t.spinner())),
+        Line::from(vec![
+            Span::styled(bar_filled, Style::default().fg(t.cyan)),
+            Span::styled(bar_empty, Style::default().fg(t.border)),
+        ]),
         Line::from(""),
-        Line::from(Span::styled(
-            format!("{}…", app.splash_scan_frame()),
-            t.spinner(),
-        )),
+        Line::from(vec![
+            Span::styled(
+                format!("{} ", app.splash_scan_frame()),
+                Style::default().fg(t.cyan),
+            ),
+            Span::styled("containers…", Style::default().fg(t.fg)),
+        ]),
         Line::from(""),
-        Line::from(Span::styled(format!("v{VERSION}"), t.subtle())),
+        Line::from(Span::styled(format!("v{VERSION} · {}", t.name), t.subtle())),
     ];
 
-    let rect = centered_rect_fixed(area, area.width, lines.len() as u16);
-    frame.render_widget(Paragraph::new(lines).alignment(Alignment::Center), rect);
+    let card_w = 44u16.min(area.width.saturating_sub(4));
+    let card_h = 11u16.min(area.height.saturating_sub(2));
+    let rect = centered_rect_fixed(area, card_w, card_h);
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(t.highlight))
+        .style(Style::default().bg(t.surface));
+
+    frame.render_widget(
+        Paragraph::new(lines)
+            .alignment(Alignment::Center)
+            .block(block),
+        rect,
+    );
 }
 
 fn render_header(frame: &mut Frame, area: Rect, app: &App) {
     let t = &app.theme;
-    let width = area.width as usize;
+    let surface_style = Style::default().bg(t.surface).fg(t.fg);
 
-    let mut left_spans: Vec<Span<'static>> = Vec::new();
-    left_spans.push(Span::raw(" "));
-    if width < 30 {
-        left_spans.push(Span::styled("MB", t.brand_mono()));
-    } else {
-        left_spans.extend(brand_wordmark_spans(t));
-    }
+    // Fill entire header bar with layered surface color.
+    frame.render_widget(Block::default().style(surface_style), area);
 
-    let engine = if app.engine.trim().is_empty() && app.provider.is_some() {
-        "docker".to_string()
-    } else {
-        app.engine.trim().to_ascii_lowercase()
-    };
+    let mut left_spans: Vec<Span<'static>> = vec![
+        Span::styled(
+            " Mono",
+            Style::default()
+                .bg(t.surface_alt)
+                .fg(t.mono)
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(
+            "Box ",
+            Style::default()
+                .bg(t.surface_alt)
+                .fg(t.box_color)
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(" ", surface_style),
+    ];
 
-    if width >= 45 {
-        if app.provider.is_none() {
-            let badge = if app.engine.is_empty() {
-                "offline".to_string()
-            } else {
-                format!("{} (offline)", app.engine)
-            };
-            left_spans.push(Span::styled(" │ ", t.subtle()));
-            left_spans.push(Span::styled(badge, t.subtle()));
-        } else if !engine.is_empty() {
-            left_spans.push(Span::styled(" │ ", t.subtle()));
-            left_spans.push(Span::styled(engine, t.cyan_bold()));
-        }
-    }
-
-    let summary_spans = build_header_summary_spans(app, width);
-    if !summary_spans.is_empty() {
-        left_spans.push(Span::styled(" │ ", t.subtle()));
-        left_spans.extend(summary_spans);
-    }
-
-    if app.loading {
-        if width >= 60 {
-            left_spans.push(Span::styled(
-                format!("  {} loading…", app.spinner_frame()),
-                t.spinner(),
-            ));
-        } else {
-            left_spans.push(Span::styled(
-                format!("  {}", app.spinner_frame()),
-                t.spinner(),
-            ));
-        }
-    }
-
-    let left_w: usize = left_spans.iter().map(|s| s.content.width()).sum();
-    let mut right_span: Option<Span<'static>> = None;
-    if !app.status_msg.is_empty() {
-        let style = if app.status_msg.starts_with('✓') {
-            t.success()
-        } else if app.status_msg.starts_with('✗') || app.status_msg.starts_with("Error") {
-            t.error()
-        } else if app.status_msg.starts_with('⚠') || app.status_msg.starts_with("Warn") {
-            t.warning()
-        } else {
-            Style::default().fg(t.highlight)
-        };
-        let msg = format!("{} ", app.status_msg);
-        let avail = width.saturating_sub(left_w + 2);
-        if avail > 6 {
-            let truncated = truncate_display(&msg, avail);
-            right_span = Some(Span::styled(truncated, style));
-        }
-    }
-
-    let mut line1 = left_spans;
-    if let Some(rs) = right_span {
-        let rw = rs.content.width();
-        let pad = width.saturating_sub(left_w + rw).max(1);
-        line1.push(Span::raw(" ".repeat(pad)));
-        line1.push(rs);
-    }
-
-    let border_line = Line::from(Span::styled("─".repeat(width), t.border()));
-    let header_lines = vec![Line::from(line1), border_line];
-    frame.render_widget(Paragraph::new(header_lines), area);
-}
-
-fn build_header_summary_spans(app: &App, total_width: usize) -> Vec<Span<'static>> {
-    let t = &app.theme;
+    // Container counts & live resource summary on surface.
     let total = app.containers.len();
-    if total == 0 {
-        return vec![Span::styled("● No containers", t.subtle())];
-    }
-
     let mut running = 0usize;
     let mut stopped = 0usize;
     let mut high_load = 0usize;
@@ -271,98 +273,190 @@ fn build_header_summary_spans(app: &App, total_width: usize) -> Vec<Span<'static
         }
     }
 
-    let mut parts: Vec<Vec<Span<'static>>> = Vec::new();
-    if !app.filter_query.is_empty() || app.filtering {
-        let filtered = app.filtered_containers_count();
-        parts.push(vec![
-            Span::styled("●", t.subtle()),
-            Span::styled(format!(" {filtered}/{total} containers"), t.value()),
-        ]);
+    if total == 0 {
+        left_spans.push(Span::styled(
+            "0 containers",
+            Style::default().bg(t.surface).fg(t.subtle),
+        ));
     } else {
-        parts.push(vec![
-            Span::styled("●", t.subtle()),
-            Span::styled(format!(" {total} containers"), t.value()),
-        ]);
-    }
+        let count_txt = if !app.filter_query.is_empty() || app.filtering {
+            format!("{}/{} containers", app.filtered_containers_count(), total)
+        } else {
+            format!("{total} containers")
+        };
+        left_spans.push(Span::styled(
+            count_txt,
+            Style::default()
+                .bg(t.surface)
+                .fg(t.fg)
+                .add_modifier(Modifier::BOLD),
+        ));
 
-    if running > 0 {
-        parts.push(vec![Span::styled(
-            format!("{running} running"),
-            t.running(),
-        )]);
-    }
-    if stopped > 0 {
-        parts.push(vec![Span::styled(
-            format!("{stopped} stopped"),
-            t.stopped(),
-        )]);
-    }
-    if high_load > 0 {
-        parts.push(vec![Span::styled(
-            format!("⚡ {high_load} high load"),
-            t.warning(),
-        )]);
-    }
-    if running > 0 {
-        parts.push(vec![Span::styled(
-            format!("{total_cpu:.2}% CPU"),
-            t.highlight(),
-        )]);
-        parts.push(vec![Span::styled(
-            format_bytes(total_mem_bytes),
-            t.cyan_bold(),
-        )]);
-    }
-
-    let max_w = total_width.saturating_sub(24).max(15);
-    while !parts.is_empty() {
-        let joined_w: usize = parts
-            .iter()
-            .map(|p| p.iter().map(|s| s.content.width()).sum::<usize>())
-            .sum::<usize>()
-            + (parts.len().saturating_sub(1) * 3);
-        if joined_w <= max_w {
-            break;
+        if running > 0 {
+            left_spans.push(Span::styled("  ", surface_style));
+            left_spans.push(Span::styled(
+                format!("● {running} running"),
+                Style::default()
+                    .bg(t.surface)
+                    .fg(t.success)
+                    .add_modifier(Modifier::BOLD),
+            ));
         }
-        parts.pop();
+        if stopped > 0 {
+            left_spans.push(Span::styled("  ", surface_style));
+            left_spans.push(Span::styled(
+                format!("○ {stopped} stopped"),
+                Style::default().bg(t.surface).fg(t.subtle),
+            ));
+        }
+        if high_load > 0 {
+            left_spans.push(Span::styled("  ", surface_style));
+            left_spans.push(Span::styled(
+                format!(" ⚡ {high_load} high load "),
+                t.badge_style(t.warning),
+            ));
+        }
+        if running > 0 && area.width >= 82 {
+            left_spans.push(Span::styled("  ", surface_style));
+            left_spans.push(Span::styled(
+                format!("{total_cpu:.1}% CPU"),
+                Style::default()
+                    .bg(t.surface)
+                    .fg(t.cyan)
+                    .add_modifier(Modifier::BOLD),
+            ));
+            left_spans.push(Span::styled("  ", surface_style));
+            left_spans.push(Span::styled(
+                format_bytes(total_mem_bytes),
+                Style::default()
+                    .bg(t.surface)
+                    .fg(t.highlight)
+                    .add_modifier(Modifier::BOLD),
+            ));
+        }
     }
 
-    let mut out = Vec::new();
-    for (i, part) in parts.into_iter().enumerate() {
-        if i > 0 {
-            out.push(Span::styled(" · ", t.subtle()));
-        }
-        out.extend(part);
+    if !app.filter_query.is_empty() {
+        left_spans.push(Span::styled("  ", surface_style));
+        left_spans.push(Span::styled(
+            format!(" /{} ", app.filter_query),
+            t.pill_style(t.cyan),
+        ));
     }
-    out
+
+    // Right side: loading spinner, status toast pill, or engine badge.
+    let mut right_spans: Vec<Span<'static>> = Vec::new();
+    if app.loading {
+        right_spans.push(Span::styled(
+            format!("{} loading… ", app.spinner_frame()),
+            Style::default().bg(t.surface).fg(t.cyan),
+        ));
+    }
+    if !app.status_msg.is_empty() {
+        let msg_color = if app.status_msg.starts_with('✗') || app.status_msg.starts_with("Error")
+        {
+            t.error
+        } else if app.status_msg.starts_with('✓') || app.status_msg.starts_with('📋') {
+            t.success
+        } else if app.status_msg.starts_with('⚠') {
+            t.warning
+        } else {
+            t.highlight
+        };
+        right_spans.push(Span::styled(
+            format!(" {} ", app.status_msg),
+            Style::default()
+                .bg(t.surface_alt)
+                .fg(msg_color)
+                .add_modifier(Modifier::BOLD),
+        ));
+    }
+
+    if right_spans.is_empty() {
+        let engine = if app.engine.trim().is_empty() && app.provider.is_some() {
+            "docker".to_string()
+        } else {
+            app.engine.trim().to_ascii_lowercase()
+        };
+        if app.provider.is_none() && app.containers.is_empty() {
+            let label = if engine.is_empty() {
+                "offline".to_string()
+            } else {
+                format!("{engine} (offline)")
+            };
+            right_spans.push(Span::styled(
+                format!("{label} "),
+                Style::default().bg(t.surface).fg(t.subtle),
+            ));
+        } else if !engine.is_empty() {
+            right_spans.push(Span::styled(
+                format!("{engine} "),
+                Style::default().bg(t.surface).fg(t.subtle),
+            ));
+        }
+    }
+
+    if right_spans.is_empty() {
+        frame.render_widget(Paragraph::new(Line::from(left_spans)), area);
+    } else {
+        let right_w: usize = right_spans.iter().map(|s| s.width()).sum();
+        let right_w = (right_w as u16).min(area.width / 2);
+        let cols = Layout::default()
+            .direction(Direction::Horizontal)
+            .constraints([Constraint::Min(10), Constraint::Length(right_w)])
+            .split(area);
+        frame.render_widget(Paragraph::new(Line::from(left_spans)), cols[0]);
+        frame.render_widget(
+            Paragraph::new(Line::from(right_spans)).alignment(Alignment::Right),
+            cols[1],
+        );
+    }
 }
 
 fn render_body(frame: &mut Frame, area: Rect, app: &mut App) {
     let left_w = app.left_panel_width();
-    let right_w = area.width.saturating_sub(left_w);
     let cols = Layout::default()
         .direction(Direction::Horizontal)
-        .constraints([Constraint::Length(left_w), Constraint::Length(right_w)])
+        .constraints([
+            Constraint::Length(left_w),
+            Constraint::Length(1),
+            Constraint::Min(20),
+        ])
         .split(area);
 
     render_container_list_panel(frame, cols[0], app);
-    render_detail_panel(frame, cols[1], app);
+    render_detail_panel(frame, cols[2], app);
 }
 
 fn render_container_list_panel(frame: &mut Frame, area: Rect, app: &mut App) {
     let t = app.theme;
     let active = app.active_panel == Panel::List;
-    let title = if !app.filter_query.is_empty() || app.filtering {
+    let border_color = if active { t.highlight } else { t.border_dim };
+    let title_color = if active { t.cyan } else { t.subtle };
+
+    let count_label = if !app.filter_query.is_empty() || app.filtering {
         format!(
-            "[1] Containers ({}/{})",
+            "{}/{}",
             app.filtered_containers_count(),
             app.containers.len()
         )
     } else {
-        "[1] Containers".to_string()
+        format!("{}", app.containers.len())
     };
+    let title = format!(" Containers ({count_label}) ");
 
-    let block = panel_block(&title, active, t.cyan, &t);
+    let block = Block::default()
+        .title(title)
+        .title_style(
+            Style::default()
+                .fg(title_color)
+                .add_modifier(Modifier::BOLD),
+        )
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(border_color))
+        .style(Style::default().bg(t.bg));
+
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
@@ -371,26 +465,33 @@ fn render_container_list_panel(frame: &mut Frame, area: Rect, app: &mut App) {
     }
 
     let show_filter = app.filtering || !app.filter_query.is_empty();
-    let list_area = if show_filter && inner.height > 1 {
+    let list_area = if show_filter && inner.height > 3 {
         let split = Layout::default()
             .direction(Direction::Vertical)
-            .constraints([Constraint::Length(1), Constraint::Min(1)])
+            .constraints([Constraint::Length(3), Constraint::Min(1)])
             .split(inner);
 
-        let filter_text = if app.filter_query.is_empty() {
-            "  🔍 filter containers...".to_string()
-        } else if app.filtering {
-            format!("  🔍 {}▏", app.filter_query)
-        } else {
-            format!("  🔍 {}", app.filter_query)
-        };
-        let style = if app.filtering {
-            t.highlight()
-        } else {
-            t.subtle()
-        };
+        let input_block = Block::default()
+            .title(" Filter (/) · Esc clear · Enter apply ")
+            .title_style(Style::default().fg(t.cyan).add_modifier(Modifier::BOLD))
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .border_style(Style::default().fg(if app.filtering {
+                t.highlight
+            } else {
+                t.border_dim
+            }))
+            .style(Style::default().bg(t.surface));
+
+        let mut spans = vec![Span::styled(
+            format!(" {}", app.filter_query),
+            Style::default().fg(t.fg),
+        )];
+        if app.filtering {
+            spans.push(Span::styled("▌", Style::default().fg(t.cyan)));
+        }
         frame.render_widget(
-            Paragraph::new(Line::from(Span::styled(filter_text, style))),
+            Paragraph::new(Line::from(spans)).block(input_block),
             split[0],
         );
         split[1]
@@ -451,6 +552,8 @@ fn render_container_list_panel(frame: &mut Frame, area: Rect, app: &mut App) {
                     *total_count,
                     *running_count,
                     selected,
+                    active,
+                    max_w,
                     &t,
                 ));
             }
@@ -465,6 +568,7 @@ fn render_container_list_panel(frame: &mut Frame, area: Rect, app: &mut App) {
                         project_name,
                         *is_last_in_group,
                         selected,
+                        active,
                         max_w,
                         &t,
                     ));
@@ -474,38 +578,70 @@ fn render_container_list_panel(frame: &mut Frame, area: Rect, app: &mut App) {
     }
 
     frame.render_widget(Paragraph::new(lines), list_area);
+    render_vertical_scrollbar(frame, &t, area, nodes.len(), visible_h, start);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_project_header_row(
     project_name: &str,
     expanded: bool,
     total_count: usize,
     running_count: usize,
     selected: bool,
+    focused: bool,
+    max_width: usize,
     t: &Theme,
 ) -> Line<'static> {
-    let prefix = if selected {
-        Span::styled("▶ ", t.cyan_bold())
+    let row_bg = if selected {
+        if focused {
+            t.selection_bg
+        } else {
+            t.selection_dim_bg
+        }
     } else {
-        Span::raw("  ")
+        t.bg
     };
-    let toggle = Span::styled(if expanded { "[-] " } else { "[+] " }, t.brand_box());
-    let name_style = if selected {
-        t.selected_item()
+    let base = Style::default().bg(row_bg);
+
+    let indicator = if selected {
+        Span::styled(
+            "▎",
+            base.fg(if focused { t.cyan } else { t.subtle })
+                .add_modifier(Modifier::BOLD),
+        )
     } else {
-        t.normal_item()
+        Span::styled(" ", base)
     };
-    let badge = if running_count > 0 {
-        format!(" ({running_count}/{total_count} running)")
+
+    let toggle = Span::styled(
+        if expanded { "▾ " } else { "▸ " },
+        base.fg(t.box_color).add_modifier(Modifier::BOLD),
+    );
+    let name_style = base.fg(t.fg).add_modifier(Modifier::BOLD);
+    let count_txt = if running_count > 0 {
+        format!("{running_count}/{total_count} up ")
     } else {
-        format!(" ({total_count} containers)")
+        format!("{total_count} ")
     };
-    Line::from(vec![
-        prefix,
-        toggle,
-        Span::styled(project_name.to_string(), name_style),
-        Span::styled(badge, t.subtle()),
-    ])
+    let count_color = if running_count == total_count && total_count > 0 {
+        t.success
+    } else if running_count > 0 {
+        t.cyan
+    } else {
+        t.subtle
+    };
+
+    let avail_name = max_width.saturating_sub(3 + count_txt.width() + 2).max(4);
+    let display_name = truncate_display(project_name, avail_name);
+
+    let mut spans = vec![indicator, toggle, Span::styled(display_name, name_style)];
+    let used: usize = spans.iter().map(|s| s.width()).sum();
+    let gap = max_width.saturating_sub(used + count_txt.width());
+    if gap > 0 {
+        spans.push(Span::styled(" ".repeat(gap), base));
+    }
+    spans.push(Span::styled(count_txt, base.fg(count_color)));
+    Line::from(spans)
 }
 
 fn render_container_row(
@@ -513,13 +649,29 @@ fn render_container_row(
     project_name: &str,
     is_last_in_group: bool,
     selected: bool,
+    focused: bool,
     max_width: usize,
     t: &Theme,
 ) -> Line<'static> {
-    let prefix = if selected {
-        Span::styled("▶ ", t.cyan_bold())
+    let row_bg = if selected {
+        if focused {
+            t.selection_bg
+        } else {
+            t.selection_dim_bg
+        }
     } else {
-        Span::raw("  ")
+        t.bg
+    };
+    let base = Style::default().bg(row_bg);
+
+    let indicator = if selected {
+        Span::styled(
+            "▎",
+            base.fg(if focused { t.cyan } else { t.subtle })
+                .add_modifier(Modifier::BOLD),
+        )
+    } else {
+        Span::styled(" ", base)
     };
 
     let tree_branch = if !project_name.is_empty() {
@@ -540,49 +692,44 @@ fn render_container_row(
         icon.to_string()
     };
 
-    let (badge_text, badge_style) = status_badge(item, max_width, t);
+    let (badge_text, badge_raw_style) = status_badge(item, max_width, t);
+    let badge_text = format!("{badge_text} ");
+    let badge_style = badge_raw_style.bg(row_bg);
     let badge_w = badge_text.width();
 
-    let prefix_w = 2usize;
-    let tree_w = tree_branch.width();
-    let icon_cols = 3usize;
-    let avail_for_name = max_width
-        .saturating_sub(prefix_w + tree_w + icon_cols + 1 + badge_w + 1)
-        .max(3);
-
+    let left_fixed = 1 + tree_branch.width() + icon_padded.width();
+    let avail_for_name = max_width.saturating_sub(left_fixed + badge_w + 1).max(3);
     let name = truncate_display(&item.container.name, avail_for_name);
-    let name_w = name.width();
-
-    let left_w = prefix_w + tree_w + icon_cols + 1 + name_w;
-    let gap = max_width.saturating_sub(left_w + badge_w).max(1);
 
     let name_style = if selected {
-        t.selected_item()
+        base.fg(t.fg).add_modifier(Modifier::BOLD)
+    } else if item.container.is_running() {
+        base.fg(t.fg)
     } else {
-        t.normal_item()
+        base.fg(t.subtle)
     };
 
-    let mut spans = vec![prefix];
+    let mut spans = vec![indicator];
     if !tree_branch.is_empty() {
-        spans.push(Span::styled(tree_branch.to_string(), t.subtle()));
+        spans.push(Span::styled(tree_branch.to_string(), base.fg(t.border)));
     }
-    spans.push(Span::raw(icon_padded));
-    spans.push(Span::raw(" "));
+    spans.push(Span::styled(icon_padded, base));
     spans.push(Span::styled(name, name_style));
-    spans.push(Span::raw(" ".repeat(gap)));
+
+    let left_used: usize = spans.iter().map(|s| s.width()).sum();
+    let gap = max_width.saturating_sub(left_used + badge_w);
+    if gap > 0 {
+        spans.push(Span::styled(" ".repeat(gap), base));
+    }
     spans.push(Span::styled(badge_text, badge_style));
 
     Line::from(spans)
 }
 
 pub fn status_badge(item: &ContainerItem, max_width: usize, t: &Theme) -> (String, Style) {
-    let compact = max_width < 25;
+    let compact = max_width < 32;
     if item.starting {
-        let txt = if compact {
-            "⏳ STR..."
-        } else {
-            "⏳ STARTING..."
-        };
+        let txt = if compact { "⏳ STR" } else { "⏳ STARTING" };
         return (txt.to_string(), t.warning());
     }
 
@@ -590,10 +737,21 @@ pub fn status_badge(item: &ContainerItem, max_width: usize, t: &Theme) -> (Strin
         let cpu = parse_cpu_val(&item.container.cpu);
         let mem = parse_mem_perc_val(&item.container.mem);
         if cpu >= 90.0 || mem >= 90.0 {
-            return ("🔥 CRITICAL".to_string(), t.error());
+            return (
+                if compact {
+                    "🔥 CRIT"
+                } else {
+                    "🔥 CRITICAL"
+                }
+                .to_string(),
+                t.error(),
+            );
         }
         if cpu >= 80.0 || mem >= 80.0 {
-            return ("⚡ HIGH LOAD".to_string(), t.warning());
+            return (
+                if compact { "⚡ LOAD" } else { "⚡ HIGH LOAD" }.to_string(),
+                t.warning(),
+            );
         }
         match item.container.health {
             HealthStatus::Healthy => {
@@ -605,11 +763,7 @@ pub fn status_badge(item: &ContainerItem, max_width: usize, t: &Theme) -> (Strin
                 return (txt.to_string(), t.error());
             }
             HealthStatus::Starting => {
-                let txt = if compact {
-                    "⏳ STR..."
-                } else {
-                    "⏳ STARTING..."
-                };
+                let txt = if compact { "⏳ STR" } else { "⏳ STARTING" };
                 return (txt.to_string(), t.warning());
             }
             HealthStatus::None => {
@@ -624,8 +778,14 @@ pub fn status_badge(item: &ContainerItem, max_width: usize, t: &Theme) -> (Strin
             let txt = if compact { "⏸ PAUS" } else { "⏸ PAUSED" };
             (txt.to_string(), t.warning())
         }
-        ContainerStatus::Exited => ("○ STOPPED".to_string(), t.subtle()),
-        ContainerStatus::Created => ("○ CREATED".to_string(), t.subtle()),
+        ContainerStatus::Exited => {
+            let txt = if compact { "○ STOP" } else { "○ STOPPED" };
+            (txt.to_string(), t.subtle())
+        }
+        ContainerStatus::Created => {
+            let txt = if compact { "○ NEW" } else { "○ CREATED" };
+            (txt.to_string(), t.subtle())
+        }
         _ => {
             let txt = if compact { "? UNK" } else { "? UNKNOWN" };
             (txt.to_string(), t.subtle())
@@ -633,9 +793,99 @@ pub fn status_badge(item: &ContainerItem, max_width: usize, t: &Theme) -> (Strin
     }
 }
 
+fn build_detail_tabs_title(app: &App, active: bool) -> Line<'static> {
+    let t = &app.theme;
+    let in_logs = app.active_panel == Panel::Logs;
+    let tabs = [
+        ("Overview", "", !in_logs),
+        ("Logs", "↵", in_logs),
+        ("Inspect", "i", false),
+        ("Env", "E", false),
+        ("Metrics", "M", false),
+    ];
+
+    let mut spans = vec![Span::raw(" ")];
+    for (i, (label, hint, is_cur)) in tabs.iter().enumerate() {
+        if i > 0 {
+            spans.push(Span::styled("  ", Style::default().fg(t.border)));
+        }
+        if *is_cur {
+            spans.push(Span::styled(
+                format!(" {label} "),
+                Style::default()
+                    .bg(t.surface_alt)
+                    .fg(if active { t.cyan } else { t.highlight })
+                    .add_modifier(Modifier::BOLD),
+            ));
+        } else {
+            if !hint.is_empty() {
+                spans.push(Span::styled(
+                    format!("{hint} "),
+                    Style::default().fg(t.border),
+                ));
+            }
+            spans.push(Span::styled(
+                (*label).to_string(),
+                Style::default().fg(t.subtle),
+            ));
+        }
+    }
+
+    if in_logs {
+        spans.push(Span::raw("  "));
+        if app.log_follow {
+            spans.push(Span::styled(" follow:ON ", t.pill_style(t.success)));
+        } else {
+            spans.push(Span::styled(" follow:OFF ", t.pill_style(t.subtle)));
+        }
+        if app.active_stream_cancel.is_some() {
+            spans.push(Span::raw(" "));
+            spans.push(Span::styled(" live ", t.pill_style(t.cyan)));
+        }
+        if app.show_timestamps {
+            spans.push(Span::raw(" "));
+            spans.push(Span::styled(" ts ", t.pill_style(t.accent)));
+        }
+        match app.log_severity_filter {
+            1 => {
+                spans.push(Span::raw(" "));
+                spans.push(Span::styled(" INFO+ ", t.pill_style(t.cyan)));
+            }
+            2 => {
+                spans.push(Span::raw(" "));
+                spans.push(Span::styled(" WARN+ ", t.pill_style(t.warning)));
+            }
+            3 => {
+                spans.push(Span::raw(" "));
+                spans.push(Span::styled(" ERROR ", t.badge_style(t.error)));
+            }
+            _ => {}
+        }
+    }
+
+    spans.push(Span::raw(" "));
+    Line::from(spans)
+}
+
 fn render_detail_panel(frame: &mut Frame, area: Rect, app: &mut App) {
     let t = &app.theme;
     let active = app.active_panel == Panel::Logs;
+    let border_color = if active { t.highlight } else { t.border_dim };
+
+    let block = Block::default()
+        .title(build_detail_tabs_title(app, active))
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(border_color))
+        .padding(Padding::horizontal(1))
+        .style(Style::default().bg(t.bg));
+
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+
+    if inner.width == 0 || inner.height == 0 {
+        return;
+    }
 
     if let Some(TreeNode::ProjectHeader {
         project_name,
@@ -644,145 +894,165 @@ fn render_detail_panel(frame: &mut Frame, area: Rect, app: &mut App) {
         ..
     }) = app.selected_node()
     {
-        let title = format!("[2] Project Stack — {project_name}");
-        let block = panel_block(&title, active, t.highlight, t);
-        let inner = block.inner(area);
-        frame.render_widget(block, area);
-
-        let div_w = (inner.width as usize).saturating_sub(4).max(10);
-        let mut lines = vec![
-            kv_line("PROJECT:", &project_name, t.value(), t),
-            kv_line("TYPE:", "📦 Docker Compose Stack", t.value(), t),
-            kv_line(
-                "CONTAINERS:",
-                &format!("{total_count} ({running_count} running)"),
-                t.value(),
-                t,
-            ),
-            kv_line("ENGINE:", &app.engine, t.subtle(), t),
-            Line::from(""),
-            Line::from(Span::styled(format!("  {}", "─".repeat(div_w)), t.subtle())),
-            Line::from(Span::styled("  BATCH ACTIONS:", t.label())),
-            Line::from(Span::styled(
-                "   ▸ Press s to START/STOP all containers in stack",
-                t.subtle(),
-            )),
-            Line::from(Span::styled(
-                "   ▸ Press r to RESTART all containers in stack",
-                t.subtle(),
-            )),
-            Line::from(Span::styled(
-                "   ▸ Press d to REMOVE all containers in stack",
-                t.subtle(),
-            )),
-            Line::from(Span::styled(
-                "   ▸ Press Space / Enter to toggle collapse/expand",
-                t.subtle(),
-            )),
-            Line::from(""),
-            Line::from(Span::styled(format!("  {}", "─".repeat(div_w)), t.subtle())),
-            Line::from(Span::styled("  STACK CONTAINERS:", t.label())),
-        ];
-
-        for item in &app.containers {
-            if item.container.compose_project == project_name {
-                let (badge_txt, badge_style) = status_badge(item, inner.width as usize, t);
-                lines.push(Line::from(vec![
-                    Span::styled(format!("   • {:<20} ", item.container.name), t.value()),
-                    Span::styled(badge_txt, badge_style),
-                ]));
-            }
-        }
-
-        frame.render_widget(Paragraph::new(lines), inner);
+        render_project_stack_card(frame, inner, app, &project_name, total_count, running_count);
         return;
     }
 
     let Some(c) = app.selected_container().cloned() else {
-        let block = panel_block("[2] Logs", false, t.border, t);
-        let inner = block.inner(area);
-        frame.render_widget(block, area);
         frame.render_widget(
-            Paragraph::new(Line::from(Span::styled(
-                " No container selected",
-                t.subtle(),
-            ))),
+            Paragraph::new("Select a container to inspect details and live logs.")
+                .style(t.subtle()),
             inner,
         );
         return;
     };
 
     if app.active_panel == Panel::Logs {
-        render_logs_view(frame, area, app, &c);
+        render_logs_view(frame, inner, area, app);
     } else {
-        render_container_details_card(frame, area, app, &c);
+        render_container_details_card(frame, inner, app, &c);
     }
 }
 
-fn render_logs_view(frame: &mut Frame, area: Rect, app: &mut App, c: &ContainerItem) {
+fn render_project_stack_card(
+    frame: &mut Frame,
+    area: Rect,
+    app: &App,
+    project_name: &str,
+    total_count: usize,
+    running_count: usize,
+) {
     let t = &app.theme;
-    let follow_s = if app.log_follow {
-        "[follow: ON]"
-    } else {
-        "[follow: OFF]"
-    };
-    let ts_s = if app.show_timestamps { " [ts: ON]" } else { "" };
-    let live_s = if app.active_stream_cancel.is_some() {
-        " [live]"
-    } else {
-        ""
-    };
-    let sev_s = match app.log_severity_filter {
-        1 => " [sev: INFO+]",
-        2 => " [sev: WARN+]",
-        3 => " [sev: ERROR]",
-        _ => "",
-    };
-    let title = format!(
-        "[2] Logs — {} {follow_s}{ts_s}{live_s}{sev_s}",
-        c.container.name
-    );
+    let card_w = area.width as usize;
+    let card_bg = Style::default().bg(t.surface);
 
-    let block = panel_block(&title, true, t.highlight, t);
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
+    let status_pill = if running_count == total_count && total_count > 0 {
+        Span::styled(
+            format!(" ● {running_count}/{total_count} running "),
+            t.pill_style(t.success),
+        )
+    } else if running_count > 0 {
+        Span::styled(
+            format!(" ● {running_count}/{total_count} running "),
+            t.pill_style(t.warning),
+        )
+    } else {
+        Span::styled(
+            format!(" ○ 0/{total_count} running "),
+            t.pill_style(t.subtle),
+        )
+    };
 
-    if inner.width == 0 || inner.height == 0 {
-        return;
+    let mut lines = vec![
+        pad_line_to_width(
+            vec![
+                Span::styled(
+                    format!(" {project_name} "),
+                    card_bg.fg(t.fg).add_modifier(Modifier::BOLD),
+                ),
+                Span::styled("  ", card_bg),
+                Span::styled(" Compose Stack ", t.pill_style(t.cyan)),
+                Span::styled("  ", card_bg),
+                status_pill,
+                Span::styled("  ", card_bg),
+                Span::styled(format!(" {} ", app.engine), t.pill_style(t.subtle)),
+            ],
+            card_w,
+            card_bg,
+        ),
+        Line::from(""),
+        Line::from(vec![
+            Span::styled("Batch Actions ", t.highlight()),
+            Span::styled(
+                "─".repeat(card_w.saturating_sub(14)),
+                Style::default().fg(t.border_dim),
+            ),
+        ]),
+    ];
+
+    let batch_shortcuts = [
+        ("s", "start/stop"),
+        ("r", "restart"),
+        ("u", "compose up"),
+        ("D", "compose down"),
+        ("d", "remove"),
+        ("space", "toggle"),
+    ];
+    lines.extend(wrap_detail_shortcuts(&batch_shortcuts, card_w, t));
+
+    lines.push(Line::from(""));
+    lines.push(Line::from(vec![
+        Span::styled(format!("Services ({total_count}) "), t.highlight()),
+        Span::styled(
+            "─".repeat(card_w.saturating_sub(15)),
+            Style::default().fg(t.border_dim),
+        ),
+    ]));
+
+    for item in &app.containers {
+        if item.container.compose_project == project_name {
+            let (icon, label) = container_icon_and_label(&item.container);
+            let (badge_txt, badge_style) = status_badge(item, card_w, t);
+            lines.push(Line::from(vec![
+                Span::raw(format!(" {icon} ")),
+                Span::styled(
+                    format!("{:<22} ", truncate_display(&item.container.name, 22)),
+                    t.value(),
+                ),
+                Span::styled(format!("{:<16} ", truncate_display(label, 16)), t.subtle()),
+                Span::styled(badge_txt, badge_style),
+            ]));
+        }
     }
 
+    frame.render_widget(Paragraph::new(lines), area);
+}
+
+fn render_logs_view(frame: &mut Frame, inner: Rect, outer_area: Rect, app: &mut App) {
+    let t = app.theme;
+
     let show_search = app.log_searching || !app.log_search_query.is_empty();
-    let logs_area = if show_search && inner.height > 1 {
+    let logs_area = if show_search && inner.height > 3 {
         let split = Layout::default()
             .direction(Direction::Vertical)
-            .constraints([Constraint::Length(1), Constraint::Min(1)])
+            .constraints([Constraint::Length(3), Constraint::Min(1)])
             .split(inner);
 
         let counter = if app.log_match_count > 0 {
-            format!(" [{}/{}]", app.log_match_index, app.log_match_count)
+            format!(" {}/{} ", app.log_match_index, app.log_match_count)
         } else if !app.log_search_query.is_empty() {
-            " [0/0]".to_string()
+            " 0/0 ".to_string()
         } else {
             String::new()
         };
         let regex_tag = if app.log_regex_search { " [regex]" } else { "" };
-        let search_txt = if app.log_search_query.is_empty() {
-            format!("  🔍 search logs...{regex_tag}")
-        } else if app.log_searching {
-            format!("  🔍 {}▏{regex_tag}", app.log_search_query)
-        } else {
-            format!("  🔍 {}{regex_tag}", app.log_search_query)
-        };
-        let style = if app.log_searching {
-            t.highlight()
-        } else {
-            t.subtle()
-        };
+        let input_block = Block::default()
+            .title(format!(
+                " Search Logs{regex_tag} · n/N next/prev · Ctrl+R regex "
+            ))
+            .title_style(Style::default().fg(t.cyan).add_modifier(Modifier::BOLD))
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .border_style(Style::default().fg(if app.log_searching {
+                t.highlight
+            } else {
+                t.border_dim
+            }))
+            .style(Style::default().bg(t.surface));
+
+        let mut spans = vec![Span::styled(
+            format!(" {}", app.log_search_query),
+            Style::default().fg(t.fg),
+        )];
+        if app.log_searching {
+            spans.push(Span::styled("▌", Style::default().fg(t.cyan)));
+        }
+        if !counter.is_empty() {
+            spans.push(Span::raw("  "));
+            spans.push(Span::styled(counter, t.pill_style(t.highlight)));
+        }
         frame.render_widget(
-            Paragraph::new(Line::from(vec![
-                Span::styled(search_txt, style),
-                Span::styled(counter, t.highlight()),
-            ])),
+            Paragraph::new(Line::from(spans)).block(input_block),
             split[0],
         );
         split[1]
@@ -819,7 +1089,6 @@ fn render_logs_view(frame: &mut Frame, area: Rect, app: &mut App, c: &ContainerI
         return;
     }
 
-    let t = app.theme;
     let vh = logs_area.height as usize;
     let (total, start, visible_lines) = {
         let filtered = app.filtered_log_lines();
@@ -858,135 +1127,86 @@ fn render_logs_view(frame: &mut Frame, area: Rect, app: &mut App, c: &ContainerI
     };
     app.log_scroll = start;
 
-    render_lines_with_scrollbar(frame, logs_area, visible_lines, total, start, true, &t);
+    frame.render_widget(Paragraph::new(visible_lines), logs_area);
+    render_vertical_scrollbar(frame, &t, outer_area, total, vh, start);
 }
 
 fn render_container_details_card(frame: &mut Frame, area: Rect, app: &App, c: &ContainerItem) {
     let t = &app.theme;
-    let title = format!("[2] Container — {}", c.container.name);
-    let block = panel_block(&title, false, t.highlight, t);
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-
-    let width = inner.width as usize;
-    let ports_max = width.saturating_sub(14).max(10);
+    let card_w = area.width as usize;
+    let card_bg = Style::default().bg(t.surface);
     let (icon, label) = container_icon_and_label(&c.container);
 
-    let mut lines: Vec<Line<'static>> = Vec::new();
-    lines.push(kv_line("NAME:", &c.container.name, t.value(), t));
-    lines.push(kv_line("TYPE:", &format!("{icon}  {label}"), t.value(), t));
-    lines.push(kv_line("IMAGE:", &c.container.image, t.value(), t));
+    // 1) Top Summary Metadata Card on layered `surface` background (matching MonoGit Repo Card)
+    let mut meta_lines: Vec<Line<'static>> = Vec::new();
 
-    let (clean_ports, official_port) = format_clean_ports(&c.container.ports);
-    lines.push(kv_line(
-        "PORTS:",
-        &truncate_display(&clean_ports, ports_max),
-        t.value(),
-        t,
-    ));
-
-    if !official_port.is_empty() {
-        lines.push(Line::from(vec![
-            Span::styled(format!("  {:<10} ", "URL:"), t.normal_item()),
-            Span::styled(format!("http://localhost:{official_port}"), t.cyan_bold()),
-            Span::styled(" (press 'o' to open)", t.subtle()),
-        ]));
-    }
-
-    if let Some(details) = app.inspect_details_cache.get(&c.container.id) {
-        if !details.command.is_empty() || !details.entrypoint.is_empty() {
-            let mut cmd_parts = details.entrypoint.clone();
-            cmd_parts.extend(details.command.clone());
-            let cmd_str = truncate_display(&cmd_parts.join(" "), ports_max);
-            lines.push(kv_line("CMD:", &cmd_str, t.subtle(), t));
-        }
-        if !details.restart_policy.is_empty() && details.restart_policy != "no" {
-            let rp = if details.restart_count > 0 {
-                format!(
-                    "{} ({} restarts)",
-                    details.restart_policy, details.restart_count
-                )
-            } else {
-                details.restart_policy.clone()
-            };
-            lines.push(kv_line("RESTART:", &rp, t.value(), t));
-        }
-        if !details.networks.is_empty() {
-            let nets: Vec<String> = details
-                .networks
-                .iter()
-                .map(|n| {
-                    if n.ip_address.is_empty() {
-                        n.name.clone()
-                    } else {
-                        format!("{} ({})", n.name, n.ip_address)
-                    }
-                })
-                .collect();
-            lines.push(kv_line("NETWORKS:", &nets.join(", "), t.value(), t));
-        }
-        if !details.mounts.is_empty() {
-            let mounts: Vec<String> = details
-                .mounts
-                .iter()
-                .map(|m| {
-                    let src = if m.source.len() > 25 {
-                        format!("…{}", &m.source[m.source.len() - 24..])
-                    } else {
-                        m.source.clone()
-                    };
-                    format!("{} ➔ {} ({})", src, m.destination, m.mount_type)
-                })
-                .collect();
-            lines.push(kv_line("VOLUMES:", &mounts.join(", "), t.value(), t));
-        }
-        if !details.env.is_empty() {
-            lines.push(Line::from(vec![
-                Span::styled(format!("  {:<10} ", "ENV:"), t.normal_item()),
-                Span::styled(format!("{} variables", details.env.len()), t.value()),
-                Span::styled(" (press 'E' to view)", t.subtle()),
-            ]));
-        }
-        if let Some(ref h) = details.health {
-            let (h_txt, h_style) = match h.status {
-                HealthStatus::Healthy => ("● HEALTHY".to_string(), t.success()),
-                HealthStatus::Unhealthy => (
-                    format!("✖ UNHEALTHY (Failing streak: {})", h.failing_streak),
-                    t.error(),
-                ),
-                HealthStatus::Starting => ("⏳ STARTING".to_string(), t.warning()),
-                HealthStatus::None => (h.status.as_str().to_string(), t.subtle()),
-            };
-            lines.push(Line::from(vec![
-                Span::styled(format!("  {:<10} ", "HEALTH:"), t.normal_item()),
-                Span::styled(h_txt, h_style),
-                Span::styled(" (press 'H' for logs)", t.subtle()),
-            ]));
-        }
-    }
-
-    let (badge_txt, badge_style) = status_badge(c, width, t);
-    let mut status_spans = vec![
-        Span::styled(format!("  {:<10} ", "STATUS:"), t.normal_item()),
-        Span::styled(badge_txt, badge_style),
+    // Line 1: Container name + service type pill + status pill + uptime + engine
+    let (badge_txt, badge_style) = status_badge(c, card_w, t);
+    let status_fg = badge_style.fg.unwrap_or(t.fg);
+    let mut line1 = vec![
+        Span::styled(
+            format!(" {icon} {} ", c.container.name),
+            card_bg.fg(t.fg).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(" ", card_bg),
+        Span::styled(format!(" {label} "), t.pill_style(t.cyan)),
+        Span::styled(" ", card_bg),
+        Span::styled(format!(" {badge_txt} "), t.pill_style(status_fg)),
     ];
     if !c.container.running_for.is_empty() {
-        status_spans.push(Span::styled(
-            format!(" ({})", c.container.running_for),
-            t.subtle(),
+        line1.push(Span::styled(
+            format!("  {}", c.container.running_for),
+            card_bg.fg(t.subtle),
         ));
     }
-    lines.push(Line::from(status_spans));
-    lines.push(kv_line(
-        "ENGINE:",
-        c.container.engine.as_str(),
-        t.subtle(),
-        t,
-    ));
-    if !c.container.id.is_empty() {
-        lines.push(kv_line("ID:", short_id(&c.container.id), t.subtle(), t));
+    meta_lines.push(pad_line_to_width(line1, card_w, card_bg));
+
+    // Line 2: Image + short ID right-aligned
+    let id_suffix = if !c.container.id.is_empty() {
+        format!("  {} ", short_id(&c.container.id))
+    } else {
+        String::new()
+    };
+    let img_avail = card_w.saturating_sub(9 + id_suffix.width()).max(10);
+    let mut line2 = vec![
+        Span::styled(" Image  ", card_bg.fg(t.subtle)),
+        Span::styled(
+            truncate_display(&c.container.image, img_avail),
+            card_bg.fg(t.fg),
+        ),
+    ];
+    if !id_suffix.is_empty() {
+        let used: usize = line2.iter().map(|s| s.width()).sum();
+        let gap = card_w.saturating_sub(used + id_suffix.width());
+        if gap > 0 {
+            line2.push(Span::styled(" ".repeat(gap), card_bg));
+        }
+        line2.push(Span::styled(id_suffix, card_bg.fg(t.subtle)));
+    }
+    meta_lines.push(pad_line_to_width(line2, card_w, card_bg));
+
+    // Line 3: Ports & clickable URL
+    let (clean_ports, official_port) = format_clean_ports(&c.container.ports);
+    if !clean_ports.is_empty() && clean_ports != "—" {
+        let mut port_spans = vec![
+            Span::styled(" Ports  ", card_bg.fg(t.subtle)),
+            Span::styled(
+                truncate_display(&clean_ports, card_w.saturating_sub(38).max(12)),
+                card_bg.fg(t.fg),
+            ),
+        ];
+        if !official_port.is_empty() {
+            port_spans.push(Span::styled("   ", card_bg));
+            port_spans.push(Span::styled(
+                format!("http://localhost:{official_port}"),
+                card_bg.fg(t.cyan).add_modifier(Modifier::BOLD),
+            ));
+            port_spans.push(Span::styled(" (o)", card_bg.fg(t.subtle)));
+        }
+        meta_lines.push(pad_line_to_width(port_spans, card_w, card_bg));
     }
 
+    // Line 4 & 5: Live CPU & Memory with mini-bar + sparkline (when running)
     if c.container.is_running() {
         let cpu_val = if c.container.cpu.is_empty() {
             "0.0%"
@@ -1001,20 +1221,19 @@ fn render_container_details_card(frame: &mut Frame, area: Rect, app: &App, c: &C
         let cpu_f = parse_cpu_val(cpu_val);
         let mem_f = parse_mem_perc_val(mem_val);
 
-        let (cpu_txt, cpu_style) = if cpu_f >= 90.0 {
-            (format!("🔥 {cpu_val} (CRITICAL)"), t.error())
+        let cpu_color = if cpu_f >= 90.0 {
+            t.error
         } else if cpu_f >= 80.0 {
-            (format!("⚡ {cpu_val} (HIGH CPU)"), t.warning())
+            t.warning
         } else {
-            (cpu_val.to_string(), t.value())
+            t.cyan
         };
-
-        let (mem_txt, mem_style) = if mem_f >= 90.0 {
-            (format!("🔥 {mem_val} (CRITICAL)"), t.error())
+        let mem_color = if mem_f >= 90.0 {
+            t.error
         } else if mem_f >= 80.0 {
-            (format!("⚡ {mem_val} (HIGH MEMORY)"), t.warning())
+            t.warning
         } else {
-            (mem_val.to_string(), t.value())
+            t.highlight
         };
 
         let key = if !c.container.id.is_empty() {
@@ -1025,49 +1244,127 @@ fn render_container_details_card(frame: &mut Frame, area: Rect, app: &App, c: &C
         let (cpu_hist, mem_hist) = app.get_stats_history(key);
 
         let mut cpu_spans = vec![
-            Span::styled(format!("  {:<10} ", "CPU:"), t.normal_item()),
-            Span::styled(cpu_txt, cpu_style),
-            Span::raw("  "),
+            Span::styled(" CPU    ", card_bg.fg(t.subtle)),
+            Span::styled(
+                format!("{cpu_val:<8}"),
+                card_bg.fg(cpu_color).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(" ", card_bg),
         ];
-        cpu_spans.extend(render_mini_bar(cpu_f, 8, t));
-        cpu_spans.push(Span::raw(" "));
-        cpu_spans.extend(render_styled_sparkline(cpu_hist, 10, t));
-        lines.push(Line::from(cpu_spans));
+        for s in render_mini_bar(cpu_f, 10, t) {
+            cpu_spans.push(Span::styled(s.content, s.style.bg(t.surface)));
+        }
+        cpu_spans.push(Span::styled("  ", card_bg));
+        for s in render_styled_sparkline(cpu_hist, 14, t) {
+            cpu_spans.push(Span::styled(s.content, s.style.bg(t.surface)));
+        }
+        meta_lines.push(pad_line_to_width(cpu_spans, card_w, card_bg));
 
         let mut mem_spans = vec![
-            Span::styled(format!("  {:<10} ", "MEMORY:"), t.normal_item()),
-            Span::styled(mem_txt, mem_style),
-            Span::raw("  "),
+            Span::styled(" Mem    ", card_bg.fg(t.subtle)),
+            Span::styled(
+                format!("{mem_val:<22}"),
+                card_bg.fg(mem_color).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(" ", card_bg),
         ];
-        mem_spans.extend(render_mini_bar(mem_f, 8, t));
-        mem_spans.push(Span::raw(" "));
-        mem_spans.extend(render_styled_sparkline(mem_hist, 10, t));
-        lines.push(Line::from(mem_spans));
+        for s in render_mini_bar(mem_f, 10, t) {
+            mem_spans.push(Span::styled(s.content, s.style.bg(t.surface)));
+        }
+        mem_spans.push(Span::styled("  ", card_bg));
+        for s in render_styled_sparkline(mem_hist, 14, t) {
+            mem_spans.push(Span::styled(s.content, s.style.bg(t.surface)));
+        }
+        meta_lines.push(pad_line_to_width(mem_spans, card_w, card_bg));
     }
 
-    let div_w = width.saturating_sub(4).max(10);
-    lines.push(Line::from(""));
-    lines.push(Line::from(Span::styled(
-        format!("  {}", "─".repeat(div_w)),
-        t.subtle(),
-    )));
-    lines.push(Line::from(Span::styled("  QUICK ACTIONS", t.label())));
+    // Optional inspect metadata strip (Networks / Env / Health)
+    if let Some(details) = app.inspect_details_cache.get(&c.container.id) {
+        let mut extra_spans: Vec<Span<'static>> =
+            vec![Span::styled(" Meta   ", card_bg.fg(t.subtle))];
+        let mut has_extra = false;
+        if !details.networks.is_empty() {
+            let net_str = details
+                .networks
+                .iter()
+                .map(|n| {
+                    if n.ip_address.is_empty() {
+                        n.name.clone()
+                    } else {
+                        format!("{} ({})", n.name, n.ip_address)
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            extra_spans.push(Span::styled(
+                truncate_display(&net_str, card_w.saturating_sub(32).max(12)),
+                card_bg.fg(t.fg),
+            ));
+            has_extra = true;
+        }
+        if !details.env.is_empty() {
+            if has_extra {
+                extra_spans.push(Span::styled("  ", card_bg));
+            }
+            extra_spans.push(Span::styled(
+                format!(" {} env ", details.env.len()),
+                t.pill_style(t.accent),
+            ));
+            has_extra = true;
+        }
+        if !details.mounts.is_empty() {
+            if has_extra {
+                extra_spans.push(Span::styled(" ", card_bg));
+            }
+            extra_spans.push(Span::styled(
+                format!(" {} vol ", details.mounts.len()),
+                t.pill_style(t.subtle),
+            ));
+            has_extra = true;
+        }
+        if has_extra {
+            meta_lines.push(pad_line_to_width(extra_spans, card_w, card_bg));
+        }
+    }
 
-    let mut shortcuts: Vec<(&str, &str)> = vec![
-        ("enter", "logs"),
-        ("i", "details"),
-        ("c", "clear logs"),
-        ("r", "restart"),
-    ];
+    let card_h = meta_lines.len() as u16;
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Length(card_h),
+            Constraint::Length(1),
+            Constraint::Min(1),
+        ])
+        .split(area);
+
+    frame.render_widget(Paragraph::new(meta_lines), chunks[0]);
+
+    // 2) Body below card: Quick Actions + Recent Logs
+    let mut body_lines: Vec<Line<'static>> = Vec::new();
+
+    body_lines.push(Line::from(vec![
+        Span::styled(
+            "Quick Actions ",
+            Style::default()
+                .fg(t.highlight)
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(
+            "─".repeat(card_w.saturating_sub(14)),
+            Style::default().fg(t.border_dim),
+        ),
+    ]));
+
+    let mut shortcuts: Vec<(&str, &str)> = vec![("↵", "logs"), ("i", "inspect"), ("r", "restart")];
     if c.container.is_running() {
         shortcuts.extend([
             ("e", "shell"),
-            ("M", "metrics"),
             ("E", "env"),
+            ("M", "metrics"),
             ("H", "health"),
         ]);
         if c.container.is_redis() {
-            shortcuts.push(("K", "redis keys"));
+            shortcuts.push(("K", "redis"));
         }
         shortcuts.extend([("s", "stop"), ("p", "pause")]);
     } else if c.container.status == ContainerStatus::Paused {
@@ -1078,33 +1375,45 @@ fn render_container_details_card(frame: &mut Frame, area: Rect, app: &App, c: &C
     if extract_host_port(&c.container.ports).is_some() {
         shortcuts.push(("o", "open"));
     }
-    shortcuts.extend([("d", "remove"), ("?", "all shortcuts")]);
+    shortcuts.push(("d", "remove"));
 
-    for line in wrap_detail_shortcuts(&shortcuts, div_w, t) {
-        lines.push(line);
-    }
+    body_lines.extend(wrap_detail_shortcuts(&shortcuts, card_w, t));
 
-    if !app.log_lines.is_empty() {
-        lines.push(Line::from(""));
-        lines.push(Line::from(Span::styled(
-            format!("  {}", "─".repeat(div_w)),
+    // Recent Logs section
+    body_lines.push(Line::from(""));
+    body_lines.push(Line::from(vec![
+        Span::styled(
+            "Recent Logs ",
+            Style::default()
+                .fg(t.highlight)
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(" Live ", t.pill_style(t.cyan)),
+        Span::styled("  (↵ stream)  ", t.subtle()),
+    ]));
+    body_lines.push(Line::from(Span::styled(
+        "─".repeat(card_w),
+        Style::default().fg(t.border_dim),
+    )));
+
+    let avail_log_rows = (chunks[2].height as usize).saturating_sub(body_lines.len());
+    if app.log_lines.is_empty() {
+        body_lines.push(Line::from(Span::styled(
+            " No recent log output. Press Enter to open live log stream.",
             t.subtle(),
         )));
-        lines.push(Line::from(Span::styled("  RECENT LOGS", t.label())));
-        let start = app.log_lines.len().saturating_sub(5);
+    } else {
+        let take_n = avail_log_rows.max(5);
+        let start = app.log_lines.len().saturating_sub(take_n);
         for raw in &app.log_lines[start..] {
-            lines.push(format_recent_log_line(raw, div_w, t));
+            body_lines.push(format_recent_log_line(raw, card_w.saturating_sub(2), t));
         }
     }
 
-    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
-}
-
-fn kv_line(key: &str, val: &str, val_style: Style, t: &Theme) -> Line<'static> {
-    Line::from(vec![
-        Span::styled(format!("  {key:<10} "), t.normal_item()),
-        Span::styled(val.to_string(), val_style),
-    ])
+    frame.render_widget(
+        Paragraph::new(body_lines).wrap(Wrap { trim: false }),
+        chunks[2],
+    );
 }
 
 fn wrap_detail_shortcuts(
@@ -1113,24 +1422,23 @@ fn wrap_detail_shortcuts(
     t: &Theme,
 ) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
-    let mut current_spans: Vec<Span<'static>> = vec![Span::raw("  ")];
+    let mut current_spans: Vec<Span<'static>> = Vec::new();
     let mut current_w = 0usize;
 
     for &(k, label) in shortcuts {
-        let item_w = k.len() + 2 + 1 + label.len();
+        let item_w = k.chars().count() + 2 + 1 + label.len();
         let sep_w = if current_w > 0 { 2 } else { 0 };
         if current_w > 0 && current_w + sep_w + item_w > max_width {
             lines.push(Line::from(current_spans));
-            current_spans = vec![Span::raw("  ")];
+            current_spans = Vec::new();
             current_w = 0;
         }
         if current_w > 0 {
             current_spans.push(Span::raw("  "));
             current_w += 2;
         }
-        current_spans.push(Span::styled(format!("[{k}]"), t.footer_key()));
-        current_spans.push(Span::raw(" "));
-        current_spans.push(Span::styled(label.to_string(), t.footer_action()));
+        current_spans.push(Span::styled(format!(" {k} "), t.keycap()));
+        current_spans.push(Span::styled(format!(" {label}"), Style::default().fg(t.fg)));
         current_w += item_w;
     }
     if current_w > 0 {
@@ -1181,7 +1489,7 @@ fn format_recent_log_line(raw: &str, max_width: usize, t: &Theme) -> Line<'stati
             }
         }
         if !msg_str.is_empty() {
-            let mut spans = vec![Span::raw("   ")];
+            let mut spans = vec![Span::raw(" ")];
             if !ts_str.is_empty() {
                 spans.push(Span::styled(format!("{ts_str} "), t.subtle()));
             }
@@ -1216,105 +1524,111 @@ fn format_recent_log_line(raw: &str, max_width: usize, t: &Theme) -> Line<'stati
         t.subtle()
     };
     Line::from(vec![
-        Span::raw("   "),
+        Span::raw(" "),
         Span::styled(truncate_display(trimmed, max_width), style),
     ])
 }
 
 fn render_footer(frame: &mut Frame, area: Rect, app: &App) {
     let t = &app.theme;
-    let width = area.width as usize;
+    let surface_style = Style::default().bg(t.surface).fg(t.fg);
+    frame.render_widget(Block::default().style(surface_style), area);
 
-    let parts: Vec<(&str, String)> = if app.filtering {
-        vec![
-            ("esc", "clear".into()),
-            ("enter", "apply".into()),
-            ("↑↓/jk", "nav".into()),
-        ]
+    let hints: Vec<(&str, &str)> = if app.filtering {
+        vec![("esc", "clear"), ("↵", "apply"), ("jk", "nav")]
     } else if app.log_searching {
         vec![
-            ("esc", "clear".into()),
-            ("enter", "done".into()),
-            ("n/N", "next/prev".into()),
+            ("esc", "clear"),
+            ("↵", "done"),
+            ("n/N", "match"),
+            ("ctrl+r", "regex"),
         ]
     } else if app.active_panel == Panel::Logs {
-        let follow = if app.log_follow {
-            "follow:ON"
-        } else {
-            "follow:OFF"
-        };
         vec![
-            ("jk", "scroll".into()),
-            ("ctrl+d/u", "page".into()),
-            ("/", "search".into()),
-            ("f", follow.into()),
-            ("c", "clear".into()),
-            ("1/esc", "back".into()),
-            ("q", "quit".into()),
+            ("jk", "scroll"),
+            (
+                "f",
+                if app.log_follow {
+                    "follow:ON"
+                } else {
+                    "follow:OFF"
+                },
+            ),
+            ("t", "time"),
+            ("!", "level"),
+            ("/", "search"),
+            ("c", "clear"),
+            ("s", "export"),
+            ("esc", "back"),
         ]
     } else if matches!(app.selected_node(), Some(TreeNode::ProjectHeader { .. })) {
         vec![
-            ("jk", "nav".into()),
-            ("ctrl+d/u", "page".into()),
-            ("space/enter", "toggle".into()),
-            ("s", "batch start/stop".into()),
-            ("r", "batch restart".into()),
-            ("d", "batch remove".into()),
-            ("/", "filter".into()),
-            ("q", "quit".into()),
+            ("jk", "nav"),
+            ("space", "toggle"),
+            ("s", "start/stop"),
+            ("r", "restart"),
+            ("u", "up"),
+            ("D", "down"),
+            ("d", "remove"),
+            ("S", "settings"),
         ]
     } else {
         vec![
-            ("jk", "nav".into()),
-            ("ctrl+d/u", "page".into()),
-            ("enter/2", "logs".into()),
-            ("s", "start/stop".into()),
-            ("r", "restart".into()),
-            ("/", "filter".into()),
-            ("q", "quit".into()),
+            ("jk", "nav"),
+            ("↵", "logs"),
+            ("s", "start/stop"),
+            ("r", "restart"),
+            ("e", "shell"),
+            ("i", "inspect"),
+            ("E", "env"),
+            ("M", "metrics"),
+            ("S", "settings"),
+            ("/", "filter"),
         ]
     };
 
-    let right_text_w = "? help  ".width() + format!("monobox {VERSION}").width();
-    let max_left_w = width.saturating_sub(right_text_w + 3);
+    let right_spans = vec![
+        Span::styled(" ? ", t.footer_key()),
+        Span::styled(" help ", Style::default().bg(t.surface).fg(t.fg)),
+        Span::styled(
+            format!("· MonoBox v{VERSION} "),
+            Style::default().bg(t.surface).fg(t.subtle),
+        ),
+    ];
+    let right_len: usize = right_spans.iter().map(|s| s.width()).sum();
+    let right_w = (right_len as u16).min(area.width.saturating_sub(10));
+    let avail_left = area.width.saturating_sub(right_w + 1) as usize;
 
-    let mut visible_parts = parts;
-    while !visible_parts.is_empty() {
-        let w: usize = visible_parts
-            .iter()
-            .map(|(k, a)| k.width() + 1 + a.width())
-            .sum::<usize>()
-            + visible_parts.len().saturating_sub(1) * 3;
-        if w <= max_left_w {
+    let mut left_spans = vec![Span::styled(" ", surface_style)];
+    let mut used = 1usize;
+    for (idx, (k, desc)) in hints.iter().enumerate() {
+        let sep_w = if idx > 0 { 2 } else { 0 };
+        let item_w = sep_w + k.chars().count() + 2 + 1 + desc.chars().count();
+        if used + item_w > avail_left {
             break;
         }
-        visible_parts.pop();
-    }
-
-    let mut spans = vec![Span::raw(" ")];
-    for (i, (k, a)) in visible_parts.iter().enumerate() {
-        if i > 0 {
-            spans.push(Span::styled(" · ", t.subtle()));
+        if idx > 0 {
+            left_spans.push(Span::styled("  ", surface_style));
         }
-        spans.push(Span::styled(k.to_string(), t.footer_key()));
-        spans.push(Span::raw(" "));
-        spans.push(Span::styled(a.clone(), t.footer_action()));
+        left_spans.push(Span::styled(format!(" {k} "), t.footer_key()));
+        left_spans.push(Span::styled(format!(" {desc}"), t.footer_action()));
+        used += item_w;
     }
 
-    let left_w: usize = spans.iter().map(|s| s.content.width()).sum();
-    let pad = width.saturating_sub(left_w + right_text_w + 1);
-    spans.push(Span::raw(" ".repeat(pad)));
-    spans.push(Span::styled("?", t.footer_key()));
-    spans.push(Span::raw(" "));
-    spans.push(Span::styled("help", t.footer_action()));
-    spans.push(Span::raw("  "));
-    spans.push(Span::styled(format!("monobox {VERSION}"), t.subtle()));
+    let layout = Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints([Constraint::Min(10), Constraint::Length(right_w)])
+        .split(area);
 
-    frame.render_widget(Paragraph::new(Line::from(spans)), area);
+    frame.render_widget(Paragraph::new(Line::from(left_spans)), layout[0]);
+    frame.render_widget(
+        Paragraph::new(Line::from(right_spans)).alignment(Alignment::Right),
+        layout[1],
+    );
 }
 
 pub fn panel_block<'a>(title: &'a str, active: bool, accent: Color, t: &Theme) -> Block<'a> {
-    let border_color = if active { accent } else { t.border };
+    let border_color = if active { accent } else { t.border_dim };
     let title_style = if active {
         Style::default().fg(accent).add_modifier(Modifier::BOLD)
     } else {
@@ -1324,6 +1638,7 @@ pub fn panel_block<'a>(title: &'a str, active: bool, accent: Color, t: &Theme) -
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .border_style(Style::default().fg(border_color))
+        .style(Style::default().bg(t.bg))
         .title(Span::styled(title, title_style))
 }
 
@@ -1341,42 +1656,12 @@ pub fn render_lines_with_scrollbar(
     lines: Vec<Line<'static>>,
     total_lines: usize,
     scroll: usize,
-    active: bool,
+    _active: bool,
     t: &Theme,
 ) {
-    if area.width < 3 || area.height == 0 {
-        frame.render_widget(Paragraph::new(lines), area);
-        return;
-    }
-
-    let split = Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints([Constraint::Min(1), Constraint::Length(2)])
-        .split(area);
-
-    frame.render_widget(Paragraph::new(lines), split[0]);
-
-    let h = area.height as usize;
-    let max_scroll = total_lines.saturating_sub(h);
-    let thumb_pos = if max_scroll == 0 {
-        0
-    } else {
-        ((scroll.min(max_scroll) as f64 / max_scroll as f64) * (h.saturating_sub(1) as f64)).round()
-            as usize
-    };
-    let thumb_style = if active { t.highlight() } else { t.subtle() };
-    let track_style = t.border();
-
-    let bar: Vec<Line<'static>> = (0..h)
-        .map(|i| {
-            if i == thumb_pos {
-                Line::from(vec![Span::raw(" "), Span::styled("█", thumb_style)])
-            } else {
-                Line::from(vec![Span::raw(" "), Span::styled("│", track_style)])
-            }
-        })
-        .collect();
-    frame.render_widget(Paragraph::new(bar), split[1]);
+    let vh = area.height as usize;
+    frame.render_widget(Paragraph::new(lines), area);
+    render_vertical_scrollbar(frame, t, area, total_lines, vh, scroll);
 }
 
 pub fn truncate_display(s: &str, max_width: usize) -> String {
@@ -1411,8 +1696,6 @@ fn highlight_log_line(
     let kw_re = KEYWORD_RE
         .get_or_init(|| Regex::new(r"(?i)\b(?:ERROR|FATAL|PANIC|ERR|WARNING|WARN|500)\b").unwrap());
 
-    // Collect highlight ranges: (start, end, style, priority)
-    // Priority 2 = search match, Priority 1 = severity keyword
     let mut ranges: Vec<(usize, usize, Style, u8)> = Vec::new();
     for m in kw_re.find_iter(line) {
         let upper = m.as_str().to_ascii_uppercase();

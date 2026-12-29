@@ -182,9 +182,11 @@ fn test_config_roundtrip_and_normalization() {
 #[test]
 fn test_sparkline_and_theme() {
     let theme = Theme::by_name("Tokyo Night");
-    assert_eq!(THEMES.len(), 6);
+    assert_eq!(THEMES.len(), 8);
     assert_eq!(Theme::by_name("unknown-theme").name, "Tokyo Night");
     assert_eq!(Theme::by_name("dracula").name, "Dracula");
+    assert_eq!(Theme::by_name("catppuccin mocha").name, "Catppuccin Mocha");
+    assert_eq!(Theme::by_name("rose pine").name, "Rose Pine");
 
     assert_eq!(parse_percent("42.5%"), Some(42.5));
     assert_eq!(parse_percent("128MiB / 4GiB (12.3%)"), Some(12.3));
